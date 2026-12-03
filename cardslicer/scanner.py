@@ -72,10 +72,20 @@ def scan(scanner_name: str, dpi: int) -> np.ndarray:
                 opt = device.opt.get(option)
                 if opt is not None and isinstance(opt.constraint, tuple):
                     _set(device, option, opt.constraint[index])
-            image = device.scan()
+            data = device.arr_scan()
         except sane._sane.error as err:
             raise ScanError(f"Scanning failed: {err}") from err
         finally:
             device.close()
-    rgb = np.asarray(image.convert("RGB"))
-    return np.ascontiguousarray(rgb[:, :, ::-1])
+    return to_bgr(data)
+
+
+def to_bgr(data: np.ndarray) -> np.ndarray:
+    """Convert SANE output (height, width, samples; 8 or 16 bit) to 8-bit BGR."""
+    if data.dtype == np.uint16:
+        data = (data >> 8).astype(np.uint8)
+    if data.ndim == 2:
+        data = data[:, :, None]
+    if data.shape[2] == 1:
+        data = np.repeat(data, 3, axis=2)
+    return np.ascontiguousarray(data[:, :, 2::-1])

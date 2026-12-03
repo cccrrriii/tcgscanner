@@ -1,0 +1,37 @@
+name: Flatpak
+
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-opencv python3-numpy python3-pil python3-pytest \
+            tesseract-ocr fonts-dejavu-core appstream desktop-file-utils meson
+      - name: Unit tests
+        run: python3 -m pytest -v
+      - name: Validate data files
+        run: |
+          desktop-file-validate data/*.desktop
+          appstreamcli validate --no-net --explain data/*.metainfo.xml
+
+  flatpak:
+    runs-on: ubuntu-24.04
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+        with:
+          bundle: cardslicer.flatpak
+          manifest-path: io.github.cccrrriii.cardsclicer.yml
+          cache-key: flatpak-builder-${{ github.sha }}

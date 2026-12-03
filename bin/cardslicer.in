@@ -1,0 +1,6 @@
+#!@PYTHON@
+import sys
+
+from cardslicer.main import main
+
+sys.exit(main())

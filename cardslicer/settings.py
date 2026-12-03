@@ -16,7 +16,7 @@ def _config_file() -> Path:
 
 def default_folder() -> str:
     pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
-    return os.path.join(pictures or GLib.get_home_dir(), "Card Slicer")
+    return os.path.join(pictures or GLib.get_home_dir(), "CardSlicer")
 
 
 @dataclass

@@ -1,0 +1,168 @@
+id: io.github.cccrrriii.cardsclicer
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+command: cardslicer
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # USB scanners are accessed directly through SANE (libusb).
+  - --device=all
+  # Card database lookups (YGOPRODeck).
+  - --share=network
+  # Default folder for the saved card images; other folders go through the portal.
+  - --filesystem=xdg-pictures/CardSlicer:create
+  - --env=SANE_CONFIG_DIR=/app/etc/sane.d
+
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/man
+  - /share/doc
+  - '*.la'
+  - '*.a'
+
+modules:
+  - name: sane-backends
+    buildsystem: autotools
+    config-opts:
+      - --disable-latex
+      - --disable-locking
+    cleanup:
+      - /bin
+      - /sbin
+      - /share/sane
+    sources:
+      - type: git
+        url: https://gitlab.com/sane-project/backends.git
+        tag: '1.4.0'
+        commit: c7e4b5e35e3d614d2b1181d760a717bfc395a203
+        x-checker-data:
+          type: git
+          tag-pattern: ^([\d.]+)$
+
+  - name: leptonica
+    config-opts:
+      - --disable-static
+      - --disable-programs
+    sources:
+      - type: git
+        url: https://github.com/DanBloomberg/leptonica.git
+        tag: 1.87.0
+        commit: 13275a278eb55b5746e33f95fbf5a2c8f604b3ab
+        x-checker-data:
+          type: git
+
+  - name: tesseract
+    config-opts:
+      - --disable-static
+      - --disable-graphics
+      - --disable-legacy
+      - --disable-doc
+    sources:
+      - type: git
+        url: https://github.com/tesseract-ocr/tesseract.git
+        tag: 5.5.4
+        commit: 7e548e6eff172f38f97664afe7f7ce40db36c8d6
+        x-checker-data:
+          type: git
+
+  - name: tessdata-eng
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 eng.traineddata ${FLATPAK_DEST}/share/tessdata/eng.traineddata
+    sources:
+      - type: file
+        url: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata
+        sha256: 7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2
+
+  - name: python3-numpy
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
+        --prefix=${FLATPAK_DEST} numpy --no-build-isolation
+    sources:
+      - type: file
+        only-arches: [x86_64]
+        url: https://files.pythonhosted.org/packages/a4/1f/fcdce1061fba2bfb2e9bfda01fbd8132d5f7522a4f7c8e2b2f629d54ee38/numpy-2.5.5-cp314-cp314-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl
+        sha256: c48960d420e90cf305cb1fde0d4e6082cc90512cda87a9acf0b6e04e91cf4abe
+      - type: file
+        only-arches: [aarch64]
+        url: https://files.pythonhosted.org/packages/26/5b/5cd4b88a64bb57ca6d3bd6a9e057db445544a2179a2ebf985660e0454648/numpy-2.5.5-cp314-cp314-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl
+        sha256: cc6eb7502facce90349b4097a26821af224aaa0ab36e78304711cdb544352882
+
+  - name: python3-sane
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
+        --prefix=${FLATPAK_DEST} python-sane --no-build-isolation
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/45/e9/e8baff69fc2347606c547201204d4b4843c7ad8ecb9164eceee42016eff6/python_sane-2.9.2.tar.gz
+        sha256: 50ab8e0b033cececad26c7231a7254f80ad8fe9ec6b5c25add2493d7e2a07bbe
+
+  # Only the OpenCV modules the app needs, with Python bindings.
+  - name: opencv
+    buildsystem: cmake-ninja
+    builddir: true
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DBUILD_LIST=core,imgproc,imgcodecs,python3
+      - -DBUILD_opencv_python3=ON
+      - -DPYTHON3_EXECUTABLE=/usr/bin/python3
+      - -DOPENCV_SKIP_PYTHON_LOADER=ON
+      - -DOPENCV_PYTHON3_INSTALL_PATH=/app/lib/python3.14/site-packages
+      - -DBUILD_TESTS=OFF
+      - -DBUILD_PERF_TESTS=OFF
+      - -DBUILD_EXAMPLES=OFF
+      - -DBUILD_DOCS=OFF
+      - -DBUILD_opencv_apps=OFF
+      - -DBUILD_JAVA=OFF
+      - -DOPENCV_GENERATE_PKGCONFIG=OFF
+      - -DWITH_IPP=OFF
+      - -DWITH_ITT=OFF
+      - -DWITH_ADE=OFF
+      - -DWITH_OPENCL=OFF
+      - -DWITH_FFMPEG=OFF
+      - -DWITH_GSTREAMER=OFF
+      - -DWITH_V4L=OFF
+      - -DWITH_GTK=OFF
+      - -DWITH_QT=OFF
+      - -DWITH_VTK=OFF
+      - -DWITH_1394=OFF
+      - -DWITH_GPHOTO2=OFF
+      - -DWITH_PROTOBUF=OFF
+      - -DWITH_EIGEN=OFF
+      - -DWITH_LAPACK=OFF
+      - -DWITH_OPENEXR=OFF
+      - -DWITH_OPENJPEG=OFF
+      - -DWITH_JASPER=OFF
+      - -DWITH_AVIF=OFF
+      - -DWITH_WEBP=OFF
+      - -DWITH_TIFF=OFF
+      - -DWITH_QUIRC=OFF
+      - -DWITH_FLATBUFFERS=OFF
+      - -DWITH_KLEIDICV=OFF
+      - -DWITH_OPENVX=OFF
+    cleanup:
+      - /bin
+      - /share/opencv4
+      - /share/licenses
+    sources:
+      - type: git
+        url: https://github.com/opencv/opencv.git
+        tag: 4.14.0
+        commit: 0654a42e19215ef25b1d367d822f3c630447e7c7
+        x-checker-data:
+          type: git
+          tag-pattern: ^(4\.[\d.]+)$
+
+  - name: cardslicer
+    buildsystem: meson
+    sources:
+      - type: dir
+        path: .

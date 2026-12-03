@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Card Slicer
+Comment=Scan trading cards and save each card as a named image
+Exec=cardslicer
+Icon=io.github.cccrrriii.cardsclicer
+Terminal=false
+Type=Application
+Categories=Graphics;Scanning;
+Keywords=scanner;scan;trading;card;tcg;yugioh;yu-gi-oh;cardmarket;
+StartupNotify=true
