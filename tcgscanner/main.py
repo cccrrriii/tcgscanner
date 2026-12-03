@@ -38,8 +38,8 @@ class Application(Adw.Application):
             version=VERSION,
             developer_name="cccrrriii",
             license_type=Gtk.License.GPL_3_0,
-            website="https://github.com/cccrrriii/cardsclicer",
-            issue_url="https://github.com/cccrrriii/cardsclicer/issues",
+            website="https://github.com/cccrrriii/tcgscanner",
+            issue_url="https://github.com/cccrrriii/tcgscanner/issues",
             comments="Scan trading cards, cut them out and name the images after the card.\n\n"
             "Card data: YGOPRODeck. This app is not affiliated with Konami or Cardmarket.",
         )

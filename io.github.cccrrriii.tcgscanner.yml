@@ -1,8 +1,8 @@
-id: io.github.cccrrriii.cardsclicer
+id: io.github.cccrrriii.tcgscanner
 runtime: org.gnome.Platform
 runtime-version: '51'
 sdk: org.gnome.Sdk
-command: cardslicer
+command: tcgscanner
 
 finish-args:
   - --share=ipc
@@ -14,7 +14,7 @@ finish-args:
   # Card database lookups (YGOPRODeck).
   - --share=network
   # Default folder for the saved card images; other folders go through the portal.
-  - --filesystem=xdg-pictures/CardSlicer:create
+  - --filesystem=xdg-pictures/TCGScanner:create
   - --env=SANE_CONFIG_DIR=/app/etc/sane.d
 
 cleanup:
@@ -161,7 +161,7 @@ modules:
           type: git
           tag-pattern: ^(4\.[\d.]+)$
 
-  - name: cardslicer
+  - name: tcgscanner
     buildsystem: meson
     sources:
       - type: dir

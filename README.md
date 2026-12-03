@@ -1,4 +1,4 @@
-# Card Slicer
+# TCG Scanner
 
 Scan trading cards with a flatbed scanner, cut every card out of the scan and save
 it as a PNG named after the card — ready to upload to an online marketplace.
@@ -34,13 +34,13 @@ Magic: The Gathering and Pokémon are planned (see below).
 
 ```bash
 flatpak install flathub org.gnome.Sdk//51 org.gnome.Platform//51
-flatpak-builder --user --install --force-clean build-dir io.github.cccrrriii.cardsclicer.yml
-flatpak run io.github.cccrrriii.cardsclicer
+flatpak-builder --user --install --force-clean build-dir io.github.cccrrriii.tcgscanner.yml
+flatpak run io.github.cccrrriii.tcgscanner
 ```
 
 Every push also builds a Flatpak bundle in GitHub Actions (`Flatpak` workflow, artifact
-`cardslicer-x86_64`). Install a downloaded bundle with
-`flatpak install --user cardslicer.flatpak`.
+`tcgscanner-x86_64`). Install a downloaded bundle with
+`flatpak install --user tcgscanner.flatpak`.
 
 **USB permissions:** the Flatpak talks to the scanner through libusb. Your system must
 allow your user to access the scanner, which is the case when the distribution's SANE
@@ -53,7 +53,7 @@ Needs Python 3.11+, GTK 4, libadwaita 1.5+, PyGObject, OpenCV for Python, numpy,
 Tesseract (with English data) and optionally python-sane.
 
 ```bash
-python3 -m cardslicer
+python3 -m tcgscanner
 ```
 
 Tests: `python3 -m pytest`
@@ -62,17 +62,17 @@ Tests: `python3 -m pytest`
 
 | Step | Module |
 | --- | --- |
-| Scan via SANE | `cardslicer/scanner.py` |
-| Find and straighten cards (OpenCV) | `cardslicer/detect.py` |
-| OCR (Tesseract) | `cardslicer/ocr.py` |
-| Read code, look up card, build file name | `cardslicer/games/` |
-| Glue between the steps | `cardslicer/pipeline.py` |
-| User interface (GTK 4, libadwaita) | `cardslicer/window.py` |
+| Scan via SANE | `tcgscanner/scanner.py` |
+| Find and straighten cards (OpenCV) | `tcgscanner/detect.py` |
+| OCR (Tesseract) | `tcgscanner/ocr.py` |
+| Read code, look up card, build file name | `tcgscanner/games/` |
+| Glue between the steps | `tcgscanner/pipeline.py` |
+| User interface (GTK 4, libadwaita) | `tcgscanner/window.py` |
 
 ### Adding a card game
 
-Subclass `CardGame` in `cardslicer/games/base.py` and register an instance in
-`cardslicer/games/__init__.py`. A game defines:
+Subclass `CardGame` in `tcgscanner/games/base.py` and register an instance in
+`tcgscanner/games/__init__.py`. A game defines:
 
 - `card_size_mm` — physical size, used for detection (Magic and Pokémon: 63 × 88 mm),
 - `read_codes(card_image)` — read the identifier from the upright card image,

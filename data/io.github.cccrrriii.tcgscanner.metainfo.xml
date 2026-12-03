@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.cccrrriii.cardsclicer</id>
+  <id>io.github.cccrrriii.tcgscanner</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
 
-  <name>Card Slicer</name>
+  <name>TCG Scanner</name>
   <summary>Scan trading cards and save each one as a named image</summary>
   <developer id="io.github.cccrrriii">
     <name>cccrrriii</name>
@@ -12,7 +12,7 @@
 
   <description>
     <p>
-      Card Slicer turns a flatbed scanner into a quick photo station for selling
+      TCG Scanner turns a flatbed scanner into a quick photo station for selling
       trading cards online. Put several cards on the scanner, press Scan, and get one
       straight, cropped image per card, named after the card.
     </p>
@@ -29,18 +29,18 @@
     </p>
   </description>
 
-  <launchable type="desktop-id">io.github.cccrrriii.cardsclicer.desktop</launchable>
+  <launchable type="desktop-id">io.github.cccrrriii.tcgscanner.desktop</launchable>
   <provides>
-    <binary>cardslicer</binary>
+    <binary>tcgscanner</binary>
   </provides>
 
-  <url type="homepage">https://github.com/cccrrriii/cardsclicer</url>
-  <url type="bugtracker">https://github.com/cccrrriii/cardsclicer/issues</url>
-  <url type="vcs-browser">https://github.com/cccrrriii/cardsclicer</url>
+  <url type="homepage">https://github.com/cccrrriii/tcgscanner</url>
+  <url type="bugtracker">https://github.com/cccrrriii/tcgscanner/issues</url>
+  <url type="vcs-browser">https://github.com/cccrrriii/tcgscanner</url>
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/cccrrriii/cardsclicer/main/data/screenshots/main.png</image>
+      <image>https://raw.githubusercontent.com/cccrrriii/tcgscanner/main/data/screenshots/main.png</image>
       <caption>Detected cards with their file names</caption>
     </screenshot>
   </screenshots>

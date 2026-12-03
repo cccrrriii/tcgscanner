@@ -1,8 +1,8 @@
 [Desktop Entry]
-Name=Card Slicer
+Name=TCG Scanner
 Comment=Scan trading cards and save each card as a named image
-Exec=cardslicer
-Icon=io.github.cccrrriii.cardsclicer
+Exec=tcgscanner
+Icon=io.github.cccrrriii.tcgscanner
 Terminal=false
 Type=Application
 Categories=Graphics;Scanning;

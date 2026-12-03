@@ -1,8 +1,8 @@
 import pytest
 
-from cardslicer.games import GAMES, sanitize_filename
-from cardslicer.games import http
-from cardslicer.games.yugioh import parse_code, prefix_variants
+from tcgscanner.games import GAMES, sanitize_filename
+from tcgscanner.games import http
+from tcgscanner.games.yugioh import parse_code, prefix_variants
 
 YGO = GAMES["yugioh"]
 

@@ -1,10 +1,10 @@
 import numpy as np
 import pytest
 
-from cardslicer import ocr
-from cardslicer.detect import find_cards
-from cardslicer.games import GAMES
-from cardslicer.pipeline import identify
+from tcgscanner import ocr
+from tcgscanner.detect import find_cards
+from tcgscanner.games import GAMES
+from tcgscanner.pipeline import identify
 from tests.synthetic import fake_scan
 
 YGO = GAMES["yugioh"]

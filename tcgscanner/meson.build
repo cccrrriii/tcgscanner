@@ -8,7 +8,7 @@ python.install_sources(
   'scanner.py',
   'settings.py',
   'window.py',
-  subdir: 'cardslicer',
+  subdir: 'tcgscanner',
   pure: true,
 )
 
@@ -17,6 +17,6 @@ python.install_sources(
   'games/base.py',
   'games/http.py',
   'games/yugioh.py',
-  subdir: 'cardslicer/games',
+  subdir: 'tcgscanner/games',
   pure: true,
 )

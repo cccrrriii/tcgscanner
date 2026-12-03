@@ -1,7 +1,7 @@
 import cv2
 import numpy as np
 
-from cardslicer.pipeline import save_card
+from tcgscanner.pipeline import save_card
 
 
 def test_save_card_unique_names(tmp_path):
@@ -15,7 +15,7 @@ def test_save_card_unique_names(tmp_path):
 
 
 def test_scanner_output_conversion():
-    from cardslicer.scanner import to_bgr
+    from tcgscanner.scanner import to_bgr
 
     rgb = np.zeros((2, 3, 3), np.uint16)
     rgb[..., 0] = 0xFF00  # red

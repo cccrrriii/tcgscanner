@@ -14,14 +14,14 @@ from pathlib import Path
 
 from .. import VERSION
 
-USER_AGENT = f"CardSlicer/{VERSION} (+https://github.com/cccrrriii/cardsclicer)"
+USER_AGENT = f"TCGScanner/{VERSION} (+https://github.com/cccrrriii/tcgscanner)"
 _lock = threading.Lock()
 _last_request = 0.0
 
 
 def cache_dir() -> Path:
     base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
-    path = Path(base) / "cardslicer" / "http"
+    path = Path(base) / "tcgscanner" / "http"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

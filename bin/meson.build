@@ -1,8 +1,8 @@
 bin_conf = configuration_data()
 bin_conf.set('PYTHON', python.full_path())
 configure_file(
-  input: 'cardslicer.in',
-  output: 'cardslicer',
+  input: 'tcgscanner.in',
+  output: 'tcgscanner',
   configuration: bin_conf,
   install: true,
   install_dir: get_option('bindir'),

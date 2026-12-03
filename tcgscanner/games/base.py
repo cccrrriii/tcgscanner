@@ -1,7 +1,7 @@
 """Base class for card games.
 
 Each supported game (Yu-Gi-Oh!, later Magic, Pokémon, ...) is a subclass of
-`CardGame` and is registered in `cardslicer.games.GAMES`.
+`CardGame` and is registered in `tcgscanner.games.GAMES`.
 """
 
 from __future__ import annotations

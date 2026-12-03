@@ -11,12 +11,12 @@ from gi.repository import GLib
 
 
 def _config_file() -> Path:
-    return Path(GLib.get_user_config_dir()) / "cardslicer" / "settings.json"
+    return Path(GLib.get_user_config_dir()) / "tcgscanner" / "settings.json"
 
 
 def default_folder() -> str:
     pictures = GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_PICTURES)
-    return os.path.join(pictures or GLib.get_home_dir(), "CardSlicer")
+    return os.path.join(pictures or GLib.get_home_dir(), "TCGScanner")
 
 
 @dataclass

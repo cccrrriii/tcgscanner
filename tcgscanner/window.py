@@ -119,7 +119,7 @@ class Window(Adw.ApplicationWindow):
                                      action_name="win.open",
                                      tooltip_text="Open scanned images…"))
         menu = Gio.Menu()
-        menu.append("About Card Slicer", "app.about")
+        menu.append("About TCG Scanner", "app.about")
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                        primary=True, tooltip_text="Main Menu"))
         self.spinner = Gtk.Spinner()
