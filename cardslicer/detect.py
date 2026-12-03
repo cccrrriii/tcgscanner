@@ -1,0 +1,141 @@
+"""Find trading cards in a scanned image and cut them out.
+
+The detector works on any background colour: it samples the colour along the
+edges of the scan, marks everything that differs from it, and keeps the
+blobs whose bounding rectangle has the aspect ratio of a card. A dark
+background (scanner lid open, or black paper over the cards) gives the best
+results.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+WORK_SIZE = 1200  # long side, in pixels, of the image used for detection
+
+
+@dataclass
+class DetectedCard:
+    image: np.ndarray  # BGR, portrait orientation, perspective corrected
+    corners: np.ndarray  # 4x2 float32, tl/tr/br/bl in source image coordinates
+
+
+@dataclass
+class DetectionResult:
+    cards: list[DetectedCard] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def order_corners(pts: np.ndarray) -> np.ndarray:
+    """Return the 4 points ordered top-left, top-right, bottom-right, bottom-left."""
+    pts = np.asarray(pts, dtype=np.float32).reshape(4, 2)
+    s = pts.sum(axis=1)
+    d = np.diff(pts, axis=1).ravel()
+    return np.array(
+        [pts[np.argmin(s)], pts[np.argmin(d)], pts[np.argmax(s)], pts[np.argmax(d)]],
+        dtype=np.float32,
+    )
+
+
+def _foreground_mask(small: np.ndarray) -> np.ndarray:
+    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    border = 4
+    strips = np.concatenate(
+        [
+            lab[:border].reshape(-1, 3),
+            lab[-border:].reshape(-1, 3),
+            lab[:, :border].reshape(-1, 3),
+            lab[:, -border:].reshape(-1, 3),
+        ]
+    )
+    background = np.median(strips, axis=0)
+    dist = np.linalg.norm(lab - background, axis=2)
+    dist = cv2.GaussianBlur(np.clip(dist * 2, 0, 255).astype(np.uint8), (5, 5), 0)
+    otsu, _ = cv2.threshold(dist, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    _, mask = cv2.threshold(dist, max(otsu, 30), 255, cv2.THRESH_BINARY)
+
+    # Edges help with cards whose frame is close to the background colour.
+    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
+    edges = cv2.Canny(gray, 40, 120)
+    mask = cv2.bitwise_or(mask, edges)
+
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+    # Fill holes so each card becomes one solid blob.
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    filled = np.zeros_like(mask)
+    cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
+    # Remove thin noise and separate cards that are barely touching.
+    return cv2.morphologyEx(filled, cv2.MORPH_OPEN, kernel, iterations=2)
+
+
+def warp_card(image: np.ndarray, corners: np.ndarray, aspect: float) -> np.ndarray:
+    """Cut out the quadrilateral `corners` and map it to an exact card rectangle."""
+    tl, tr, br, bl = corners
+    width = (np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)) / 2
+    height = (np.linalg.norm(bl - tl) + np.linalg.norm(br - tr)) / 2
+    # Normalise to the card's aspect ratio, keeping roughly the scanned resolution.
+    out_w = int(round((width + height / aspect) / 2))
+    out_h = int(round(out_w * aspect))
+    dst = np.array([[0, 0], [out_w - 1, 0], [out_w - 1, out_h - 1], [0, out_h - 1]], np.float32)
+    matrix = cv2.getPerspectiveTransform(corners.astype(np.float32), dst)
+    return cv2.warpPerspective(image, matrix, (out_w, out_h), flags=cv2.INTER_CUBIC)
+
+
+def find_cards(
+    image: np.ndarray,
+    aspect: float,
+    aspect_tolerance: float = 0.12,
+    min_area_fraction: float = 0.01,
+) -> DetectionResult:
+    """Detect all cards in `image` (BGR).
+
+    `aspect` is height / width of the card in portrait orientation.
+    """
+    result = DetectionResult()
+    h, w = image.shape[:2]
+    scale = min(1.0, WORK_SIZE / max(h, w))
+    small = cv2.resize(image, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+    mask = _foreground_mask(small)
+
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    total_area = small.shape[0] * small.shape[1]
+    found: list[tuple[np.ndarray, tuple[float, float]]] = []
+    rejected_large = 0
+    for contour in contours:
+        area = cv2.contourArea(contour)
+        if area < min_area_fraction * total_area:
+            continue
+        (cx, cy), (rw, rh), _ = rect = cv2.minAreaRect(contour)
+        if min(rw, rh) == 0:
+            continue
+        ratio = max(rw, rh) / min(rw, rh)
+        solidity = area / (rw * rh)
+        if abs(ratio - aspect) / aspect > aspect_tolerance or solidity < 0.85:
+            if area > 0.03 * total_area:
+                rejected_large += 1
+            continue
+        box = cv2.boxPoints(rect) / scale
+        found.append((order_corners(box), (cx / scale, cy / scale)))
+
+    if rejected_large:
+        result.warnings.append(
+            f"{rejected_large} object(s) did not look like a card. "
+            "Leave a small gap between the cards and keep them flat."
+        )
+
+    # Reading order: rows top to bottom, then left to right.
+    if found:
+        card_h = np.median([np.linalg.norm(c[3] - c[0]) for c, _ in found])
+        found.sort(key=lambda item: (round(item[1][1] / (card_h * 0.6)), item[1][0]))
+
+    for corners, _ in found:
+        tl, tr, br, bl = corners
+        if np.linalg.norm(tr - tl) > np.linalg.norm(bl - tl):
+            # Card lies sideways: rotate the corner order so the card ends up portrait.
+            corners = np.array([bl, tl, tr, br], dtype=np.float32)
+        result.cards.append(DetectedCard(warp_card(image, corners, aspect), corners))
+    return result
