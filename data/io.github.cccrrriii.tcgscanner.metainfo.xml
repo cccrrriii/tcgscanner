@@ -71,6 +71,11 @@
   </categories>
 
   <releases>
+    <release version="0.1.1" date="2026-12-03">
+      <description>
+        <p>Fixed: the second scan failed with "Error during device I/O" on some scanners.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-03">
       <description>
         <p>First release: scan, detect and name Yu-Gi-Oh! cards.</p>

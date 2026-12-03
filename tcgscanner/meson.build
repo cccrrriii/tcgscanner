@@ -6,6 +6,7 @@ python.install_sources(
   'ocr.py',
   'pipeline.py',
   'scanner.py',
+  'scanworker.py',
   'settings.py',
   'window.py',
   subdir: 'tcgscanner',
