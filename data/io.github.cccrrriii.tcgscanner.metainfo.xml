@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.cccrrriii.tcgscanner</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+
+  <name>TCG Scanner</name>
+  <summary>Scan trading cards and save each one as a named image</summary>
+  <developer id="io.github.cccrrriii">
+    <name>cccrrriii</name>
+  </developer>
+
+  <description>
+    <p>
+      TCG Scanner turns a flatbed scanner into a quick photo station for selling
+      trading cards online. Put several cards on the scanner, press Scan, and get one
+      straight, cropped image per card, named after the card.
+    </p>
+    <ul>
+      <li>Finds every card on the scan, even when it lies crooked or sideways</li>
+      <li>Reads the set code and looks up the card name, set and rarity</li>
+      <li>Uses the card name in the language printed on the card</li>
+      <li>Saves each card as a PNG file, ready to upload</li>
+      <li>Works with scanners supported by SANE, or with image files you already have</li>
+    </ul>
+    <p>
+      Yu-Gi-Oh! is supported, with card data from YGOPRODeck. More card games are planned.
+      This app is not affiliated with Konami, YGOPRODeck or any marketplace.
+    </p>
+  </description>
+
+  <launchable type="desktop-id">io.github.cccrrriii.tcgscanner.desktop</launchable>
+  <provides>
+    <binary>tcgscanner</binary>
+  </provides>
+
+  <url type="homepage">https://github.com/cccrrriii/tcgscanner</url>
+  <url type="bugtracker">https://github.com/cccrrriii/tcgscanner/issues</url>
+  <url type="vcs-browser">https://github.com/cccrrriii/tcgscanner</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/cccrrriii/tcgscanner/main/data/screenshots/main.png</image>
+      <caption>Detected cards with their file names</caption>
+    </screenshot>
+  </screenshots>
+
+  <branding>
+    <color type="primary" scheme_preference="light">#dcc6f0</color>
+    <color type="primary" scheme_preference="dark">#3d2b52</color>
+  </branding>
+
+  <content_rating type="oars-1.1"/>
+
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+
+  <keywords>
+    <keyword>scanner</keyword>
+    <keyword>trading cards</keyword>
+    <keyword>Yu-Gi-Oh</keyword>
+  </keywords>
+  <categories>
+    <category>Graphics</category>
+    <category>Scanning</category>
+  </categories>
+
+  <releases>
+    <release version="0.1.0" date="2026-12-03">
+      <description>
+        <p>First release: scan, detect and name Yu-Gi-Oh! cards.</p>
+      </description>
+    </release>
+  </releases>
+</component>

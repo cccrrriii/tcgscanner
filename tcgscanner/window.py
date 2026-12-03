@@ -1,0 +1,399 @@
+"""Main window."""
+
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+import cv2
+import numpy as np
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+from . import APP_NAME, ocr, pipeline, scanner
+from .games import GAMES
+from .settings import Settings
+
+RESOLUTIONS = [300, 600, 1200]
+THUMB_HEIGHT = 200
+TIPS = (
+    "Put the cards face down on the glass with a small gap between them. "
+    "A dark background works best: leave the lid open or lay black paper over the cards."
+)
+
+
+def to_texture(image: np.ndarray, max_height: int | None = None) -> Gdk.Texture:
+    if max_height and image.shape[0] > max_height:
+        scale = max_height / image.shape[0]
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    rgb = np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
+    h, w = rgb.shape[:2]
+    return Gdk.MemoryTexture.new(
+        w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(rgb.tobytes()), w * 3
+    )
+
+
+class CardRow(Adw.PreferencesRow):
+    """One detected card: thumbnail, editable file name and status."""
+
+    def __init__(self, window: "Window", result: pipeline.CardResult):
+        super().__init__()
+        self.window = window
+        self.result = result
+        self.saved_path: Path | None = None
+
+        box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
+        self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
+        self.picture.set_size_request(int(THUMB_HEIGHT / 1.46), THUMB_HEIGHT)
+        box.append(self.picture)
+
+        info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
+                       valign=Gtk.Align.CENTER)
+        name_label = Gtk.Label(label="File name", xalign=0, css_classes=["caption", "dim-label"])
+        self.entry = Gtk.Entry(text=result.filename, hexpand=True)
+        self.entry.connect("changed", lambda *_: self.set_saved(None))
+        suffix = Gtk.Label(label=".png", css_classes=["dim-label"])
+        entry_box = Gtk.Box(spacing=6)
+        entry_box.append(self.entry)
+        entry_box.append(suffix)
+        self.status = Gtk.Label(xalign=0, wrap=True, css_classes=["caption"])
+        info.append(name_label)
+        info.append(entry_box)
+        info.append(self.status)
+        box.append(info)
+
+        buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                          valign=Gtk.Align.CENTER)
+        rotate = Gtk.Button(icon_name="object-rotate-right-symbolic",
+                            tooltip_text="Rotate by 180°", css_classes=["flat"])
+        rotate.connect("clicked", self.on_rotate)
+        remove = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text="Remove",
+                            css_classes=["flat"])
+        remove.connect("clicked", lambda *_: window.remove_card(self))
+        buttons.append(rotate)
+        buttons.append(remove)
+        box.append(buttons)
+        self.set_child(box)
+
+        self.update_picture()
+        self.set_status(result.message, warning=result.info is None)
+
+    @property
+    def stem(self) -> str:
+        from .games import sanitize_filename
+
+        return sanitize_filename(self.entry.get_text())
+
+    def update_picture(self):
+        self.picture.set_paintable(to_texture(self.result.image, THUMB_HEIGHT * 2))
+
+    def set_status(self, text: str, warning: bool = False):
+        self.status.set_text(text)
+        self.status.set_css_classes(["caption", "warning" if warning else "dim-label"])
+
+    def set_saved(self, path: Path | None):
+        self.saved_path = path
+        if path:
+            self.set_status(f"Saved as {path.name}")
+
+    def on_rotate(self, *_):
+        self.result.image = cv2.rotate(self.result.image, cv2.ROTATE_180)
+        self.update_picture()
+        self.set_saved(None)
+
+
+class Window(Adw.ApplicationWindow):
+    def __init__(self, **kwargs):
+        super().__init__(title=APP_NAME, default_width=760, default_height=860, **kwargs)
+        self.settings = Settings.load()
+        self.scanners: list[scanner.Scanner] = []
+        self.rows: list[CardRow] = []
+        self.busy = False
+
+        self._add_actions()
+        self.title = Adw.WindowTitle(title=APP_NAME)
+        header = Adw.HeaderBar(title_widget=self.title)
+        scan_button = Gtk.Button(label="Scan", action_name="win.scan",
+                                 css_classes=["suggested-action"])
+        header.pack_start(scan_button)
+        header.pack_start(Gtk.Button(icon_name="document-open-symbolic",
+                                     action_name="win.open",
+                                     tooltip_text="Open scanned images…"))
+        menu = Gio.Menu()
+        menu.append("About TCG Scanner", "app.about")
+        header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
+                                       primary=True, tooltip_text="Main Menu"))
+        self.spinner = Gtk.Spinner()
+        header.pack_end(self.spinner)
+
+        page = Adw.PreferencesPage()
+        page.add(self._build_settings_group())
+        self.cards_group = Adw.PreferencesGroup(title="Cards", description=TIPS)
+        buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        buttons.append(Gtk.Button(label="Clear", action_name="win.clear"))
+        buttons.append(Gtk.Button(label="Save All", action_name="win.save",
+                                  css_classes=["suggested-action"]))
+        self.cards_group.set_header_suffix(buttons)
+        page.add(self.cards_group)
+
+        self.toasts = Adw.ToastOverlay(child=page)
+        view = Adw.ToolbarView(content=self.toasts)
+        view.add_top_bar(header)
+        self.set_content(view)
+
+        self._update_actions()
+        if not ocr.available():
+            self.toast("Tesseract is missing: set codes cannot be read.")
+        self.refresh_scanners()
+
+    # --- construction -------------------------------------------------
+
+    def _add_actions(self):
+        for name, callback in (("scan", self.on_scan), ("open", self.on_open),
+                               ("save", self.on_save_all), ("open-folder", self.on_open_folder),
+                               ("clear", self.on_clear)):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", callback)
+            self.add_action(action)
+
+    def _build_settings_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Scan")
+
+        self.scanner_row = Adw.ComboRow(title="Scanner", model=Gtk.StringList())
+        self.scanner_row.connect("notify::selected", self.on_scanner_changed)
+        refresh = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER,
+                             tooltip_text="Search for scanners", css_classes=["flat"])
+        refresh.connect("clicked", lambda *_: self.refresh_scanners())
+        self.scanner_row.add_suffix(refresh)
+        group.add(self.scanner_row)
+
+        games = list(GAMES.values())
+        self.game_row = Adw.ComboRow(
+            title="Card game", model=Gtk.StringList.new([g.display_name for g in games])
+        )
+        ids = [g.id for g in games]
+        self.game_row.set_selected(ids.index(self.settings.game) if self.settings.game in ids else 0)
+        self.game_row.connect("notify::selected", self.on_game_changed)
+        group.add(self.game_row)
+
+        self.dpi_row = Adw.ComboRow(
+            title="Resolution",
+            subtitle="600 dpi is plenty for online shops",
+            model=Gtk.StringList.new([f"{dpi} dpi" for dpi in RESOLUTIONS]),
+        )
+        if self.settings.dpi in RESOLUTIONS:
+            self.dpi_row.set_selected(RESOLUTIONS.index(self.settings.dpi))
+        self.dpi_row.connect("notify::selected", self.on_dpi_changed)
+        group.add(self.dpi_row)
+
+        self.folder_row = Adw.ActionRow(title="Save to", subtitle=self.settings.folder,
+                                        subtitle_selectable=True)
+        choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
+        choose.connect("clicked", self.on_choose_folder)
+        self.folder_row.add_suffix(choose)
+        group.add(self.folder_row)
+        return group
+
+    # --- helpers ------------------------------------------------------
+
+    @property
+    def game(self):
+        return list(GAMES.values())[self.game_row.get_selected()]
+
+    def toast(self, text: str, button: str | None = None, action: str | None = None):
+        toast = Adw.Toast(title=GLib.markup_escape_text(text), timeout=5)
+        if button and action:
+            toast.set_button_label(button)
+            toast.set_action_name(action)
+        self.toasts.add_toast(toast)
+
+    def set_busy(self, busy: bool, text: str = ""):
+        self.busy = busy
+        self.spinner.set_spinning(busy)
+        self.title.set_subtitle(text)
+        self._update_actions()
+
+    def _update_actions(self):
+        has_scanner = bool(self.scanners)
+        self.lookup_action("scan").set_enabled(not self.busy and has_scanner)
+        self.lookup_action("open").set_enabled(not self.busy)
+        self.lookup_action("save").set_enabled(not self.busy and bool(self.rows))
+        self.lookup_action("clear").set_enabled(not self.busy and bool(self.rows))
+
+    def run_in_thread(self, work, done):
+        """Run `work()` in a thread, then `done(result, error)` in the main loop."""
+
+        def target():
+            try:
+                result, error = work(), None
+            except Exception as err:  # reported to the user
+                result, error = None, err
+            GLib.idle_add(done, result, error)
+
+        threading.Thread(target=target, daemon=True).start()
+
+    # --- scanners -----------------------------------------------------
+
+    def refresh_scanners(self):
+        if not scanner.available():
+            self.scanner_row.set_subtitle("SANE is not installed: open image files instead")
+            return
+        self.scanner_row.set_subtitle("Searching…")
+        self.run_in_thread(scanner.list_scanners, self._scanners_found)
+
+    def _scanners_found(self, found, error):
+        self.scanners = found or []
+        model = Gtk.StringList.new([s.label for s in self.scanners])
+        self.scanner_row.set_model(model)
+        if error:
+            self.scanner_row.set_subtitle(f"Error: {error}")
+        elif not self.scanners:
+            self.scanner_row.set_subtitle("No scanner found. Is it plugged in and switched on?")
+        else:
+            self.scanner_row.set_subtitle("")
+            names = [s.name for s in self.scanners]
+            if self.settings.scanner in names:
+                self.scanner_row.set_selected(names.index(self.settings.scanner))
+        self._update_actions()
+
+    def on_scanner_changed(self, *_):
+        index = self.scanner_row.get_selected()
+        if 0 <= index < len(self.scanners):
+            self.settings.scanner = self.scanners[index].name
+            self.settings.save()
+
+    def on_game_changed(self, *_):
+        self.settings.game = self.game.id
+        self.settings.save()
+
+    def on_dpi_changed(self, *_):
+        self.settings.dpi = RESOLUTIONS[self.dpi_row.get_selected()]
+        self.settings.save()
+
+    # --- scanning and importing -------------------------------------------
+
+    def on_scan(self, *_):
+        index = self.scanner_row.get_selected()
+        if not 0 <= index < len(self.scanners):
+            return
+        name, dpi = self.scanners[index].name, self.settings.dpi
+        self.set_busy(True, "Scanning…")
+        self.run_in_thread(lambda: [scanner.scan(name, dpi)], self._process_images)
+
+    def on_open(self, *_):
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        image_filter = Gtk.FileFilter(name="Images")
+        for mime in ("image/png", "image/jpeg", "image/tiff", "image/bmp"):
+            image_filter.add_mime_type(mime)
+        filters.append(image_filter)
+        dialog = Gtk.FileDialog(title="Open Scanned Images", filters=filters)
+        dialog.open_multiple(self, None, self._files_chosen)
+
+    def _files_chosen(self, dialog, task):
+        try:
+            files = dialog.open_multiple_finish(task)
+        except GLib.Error:
+            return  # cancelled
+        paths = [files.get_item(i).get_path() for i in range(files.get_n_items())]
+
+        def load():
+            images = []
+            for path in paths:
+                data = np.fromfile(path, dtype=np.uint8)
+                image = cv2.imdecode(data, cv2.IMREAD_COLOR)
+                if image is None:
+                    raise ValueError(f"Cannot read {Path(path).name}")
+                images.append(image)
+            return images
+
+        self.set_busy(True, "Loading…")
+        self.run_in_thread(load, self._process_images)
+
+    def _process_images(self, images, error):
+        if error:
+            self.set_busy(False)
+            self.toast(str(error))
+            return
+        game = self.game
+
+        def progress(index, total, result):
+            GLib.idle_add(self.add_card, result)
+            GLib.idle_add(self.title.set_subtitle, f"Identifying card {index} of {total}…")
+
+        def work():
+            warnings, count = [], 0
+            for image in images:
+                GLib.idle_add(self.title.set_subtitle, "Looking for cards…")
+                scan = pipeline.process(image, game, progress)
+                warnings += scan.warnings
+                count += len(scan.cards)
+            return count, warnings
+
+        self.run_in_thread(work, self._processing_done)
+
+    def _processing_done(self, result, error):
+        self.set_busy(False)
+        if error:
+            self.toast(f"Error: {error}")
+            return
+        count, warnings = result
+        for warning in warnings:
+            self.toast(warning)
+        if count == 0:
+            self.toast("No cards found. " + TIPS)
+        else:
+            self.toast(f"{count} card(s) found")
+
+    def add_card(self, result: pipeline.CardResult):
+        row = CardRow(self, result)
+        self.rows.append(row)
+        self.cards_group.add(row)
+        self._update_actions()
+
+    def remove_card(self, row: CardRow):
+        self.rows.remove(row)
+        self.cards_group.remove(row)
+        self._update_actions()
+
+    def on_clear(self, *_):
+        for row in list(self.rows):
+            self.remove_card(row)
+
+    # --- saving -------------------------------------------------------
+
+    def on_choose_folder(self, *_):
+        dialog = Gtk.FileDialog(title="Save Cards To",
+                                initial_folder=Gio.File.new_for_path(self.settings.folder))
+        dialog.select_folder(self, None, self._folder_chosen)
+
+    def _folder_chosen(self, dialog, task):
+        try:
+            folder = dialog.select_folder_finish(task)
+        except GLib.Error:
+            return
+        self.settings.folder = folder.get_path()
+        self.settings.save()
+        self.folder_row.set_subtitle(self.settings.folder)
+
+    def on_save_all(self, *_):
+        folder = Path(self.settings.folder)
+        saved, errors = 0, []
+        for row in self.rows:
+            if row.saved_path:
+                continue
+            try:
+                row.set_saved(pipeline.save_card(row.result.image, folder, row.stem))
+                saved += 1
+            except OSError as err:
+                errors.append(str(err))
+        if errors:
+            self.toast(f"Could not save: {errors[0]}")
+        if saved:
+            self.toast(f"{saved} card(s) saved", "Open Folder", "win.open-folder")
+
+    def on_open_folder(self, *_):
+        folder = Gio.File.new_for_path(self.settings.folder)
+        Gtk.FileLauncher(file=folder).launch(self, None, None)
+
+    def do_close_request(self):
+        self.settings.save()
+        return False

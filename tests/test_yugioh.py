@@ -1,0 +1,89 @@
+import pytest
+
+from tcgscanner.games import GAMES, sanitize_filename
+from tcgscanner.games import http
+from tcgscanner.games.yugioh import parse_code, prefix_variants
+
+YGO = GAMES["yugioh"]
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("LOB-DE001", ("LOB", "DE", "001")),
+        ("xx LOB-EN0O1 yy", ("LOB", "EN", "001")),
+        ("SDK-G004", ("SDK", "G", "004")),
+        ("MP19-EN123", ("MP19", "EN", "123")),
+        ("SDY - 006", ("SDY", "", "006")),
+        ("RA01-DE042\n", ("RA01", "DE", "042")),
+        ("1234-5678", None),
+        ("ATK/2500 DEF/2100", None),
+    ],
+)
+def test_parse_code(text, expected):
+    assert parse_code(text) == expected
+
+
+def test_sanitize_filename():
+    assert sanitize_filename("LOB-DE001_Blauäugiger w. Drache") == "LOB-DE001_Blauäugiger-w.-Drache"
+    assert sanitize_filename('a/b:c*?"<>|') == "a-bc"
+    assert sanitize_filename("///") == "card"
+
+
+def fake_api(responses):
+    def get_json(url, params, min_interval=0.1):
+        key = (url.rsplit("/", 1)[1], tuple(sorted(params.items())))
+        if key not in responses:
+            raise http.NotFound(url)
+        return responses[key]
+    return get_json
+
+
+BEWD = {"id": 89631139, "name": "Blue-Eyes White Dragon", "set_name": "Legend of Blue Eyes White Dragon",
+        "set_code": "LOB-EN001", "set_rarity": "Ultra Rare"}
+
+
+def test_lookup_german_name(monkeypatch):
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardsetsinfo.php", (("setcode", "LOB-EN001"),)): BEWD,
+        ("cardinfo.php", (("id", "89631139"), ("language", "de"))): {"data": [{"name": "Blauäugiger w. Drache"}]},
+    }))
+    info = YGO.lookup("LOB-DE001")
+    assert info.name == "Blauäugiger w. Drache"
+    assert info.english_name == "Blue-Eyes White Dragon"
+    assert info.code == "LOB-DE001" and info.language == "de"
+    assert info.rarity == "Ultra Rare"
+    assert YGO.filename(info) == "LOB-DE001_Blauäugiger-w.-Drache"
+
+
+def test_lookup_falls_back_to_english(monkeypatch):
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardsetsinfo.php", (("setcode", "LOB-EN001"),)): BEWD,
+    }))
+    info = YGO.lookup("LOB-G001")
+    assert info.name == "Blue-Eyes White Dragon" and info.language == "en"
+
+
+def test_lookup_old_code_without_language(monkeypatch):
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardsetsinfo.php", (("setcode", "SDY-006"),)): dict(BEWD, set_code="SDY-006"),
+    }))
+    assert YGO.lookup("SDY-006").name == "Blue-Eyes White Dragon"
+
+
+def test_lookup_unknown(monkeypatch):
+    monkeypatch.setattr(http, "get_json", fake_api({}))
+    assert YGO.lookup("XXX-DE999") is None
+
+
+def test_prefix_variants():
+    assert prefix_variants("LOB")[0] == "LOB"
+    assert set(prefix_variants("RAO1")) >= {"RA01", "RAO1"}
+    assert "RA01" in prefix_variants("RAOQ1")
+
+
+def test_lookup_corrects_ocr_confusion(monkeypatch):
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardsetsinfo.php", (("setcode", "RA01-EN042"),)): dict(BEWD, set_code="RA01-EN042"),
+    }))
+    assert YGO.lookup("RAO1-DE042").code == "RA01-DE042"

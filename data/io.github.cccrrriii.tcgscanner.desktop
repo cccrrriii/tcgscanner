@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=TCG Scanner
+Comment=Scan trading cards and save each card as a named image
+Exec=tcgscanner
+Icon=io.github.cccrrriii.tcgscanner
+Terminal=false
+Type=Application
+Categories=Graphics;Scanning;
+Keywords=scanner;scan;trading;card;tcg;yugioh;yu-gi-oh;cardmarket;
+StartupNotify=true
