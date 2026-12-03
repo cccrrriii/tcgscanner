@@ -71,6 +71,15 @@
   </categories>
 
   <releases>
+    <release version="0.1.2" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Finds dark cards on uneven backgrounds, e.g. with the lid open</li>
+          <li>Reads set codes more reliably</li>
+          <li>New self-test: python3 -m tcgscanner.selftest</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-03">
       <description>
         <p>Fixed: the second scan failed with "Error during device I/O" on some scanners.</p>

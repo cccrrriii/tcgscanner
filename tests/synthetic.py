@@ -53,13 +53,20 @@ def place(canvas: np.ndarray, card: np.ndarray, center, angle: float) -> None:
     region[mask > 127] = rotated[mask > 127]
 
 
-def fake_scan(cards, background=(18, 18, 18), dpi: int = 300, noise: bool = True):
-    """`cards`: list of (code, (cx_mm, cy_mm), angle). Returns an A4 BGR image."""
+def fake_scan(cards, background=(18, 18, 18), dpi: int = 300, noise: bool = True,
+              gradient: float = 0.0, frame=(40, 120, 200)):
+    """`cards`: list of (code, (cx_mm, cy_mm), angle). Returns an A4 BGR image.
+
+    `gradient` brightens the background towards the bottom right, like room
+    light falling onto the glass when the lid is open.
+    """
     w, h = round(216 / 25.4 * dpi), round(297 / 25.4 * dpi)
-    canvas = np.full((h, w, 3), background, np.uint8)
+    ramp = (np.linspace(0, 1, h)[:, None] * 0.7 + np.linspace(0, 1, w)[None, :] * 0.3)
+    canvas = (np.array(background, np.float32) + gradient * ramp[:, :, None])
+    canvas = canvas.clip(0, 255).astype(np.uint8)
     mm = dpi / 25.4
     for code, (cx, cy), angle in cards:
-        place(canvas, fake_card(code, dpi), (cx * mm, cy * mm), angle)
+        place(canvas, fake_card(code, dpi, frame=frame), (cx * mm, cy * mm), angle)
     if noise:
         rng = np.random.default_rng(1)
         canvas = np.clip(canvas + rng.normal(0, 4, canvas.shape), 0, 255).astype(np.uint8)

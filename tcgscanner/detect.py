@@ -40,8 +40,34 @@ def order_corners(pts: np.ndarray) -> np.ndarray:
     )
 
 
+def _threshold(dist: np.ndarray, floor: int = 30) -> np.ndarray:
+    dist = cv2.GaussianBlur(np.clip(dist * 2, 0, 255).astype(np.uint8), (5, 5), 0)
+    otsu, _ = cv2.threshold(dist, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    _, mask = cv2.threshold(dist, max(otsu, floor), 255, cv2.THRESH_BINARY)
+    return mask
+
+
+def _local_background(lab: np.ndarray, foreground: np.ndarray) -> np.ndarray:
+    """Smooth estimate of the background colour at every pixel.
+
+    With the lid open the background is rarely uniform (room light, scanner
+    lamp), so each pixel is compared with the background around it instead of
+    one global colour. Foreground pixels are left out of the average.
+    """
+    valid = (foreground == 0).astype(np.float32)
+    if valid.mean() < 0.05:
+        return np.broadcast_to(np.median(lab.reshape(-1, 3), axis=0), lab.shape)
+    sigma = max(lab.shape[:2]) / 12
+    weight = cv2.GaussianBlur(valid, (0, 0), sigma) + 1e-6
+    channels = [cv2.GaussianBlur(lab[:, :, i] * valid, (0, 0), sigma) / weight for i in range(3)]
+    return np.dstack(channels)
+
+
 def _foreground_mask(small: np.ndarray) -> np.ndarray:
-    lab = cv2.cvtColor(small, cv2.COLOR_BGR2LAB).astype(np.float32)
+    blurred = cv2.GaussianBlur(small, (5, 5), 0)
+    lab = cv2.cvtColor(blurred, cv2.COLOR_BGR2LAB).astype(np.float32)
+
+    # First guess: everything that differs from the colour along the scan's edges.
     border = 4
     strips = np.concatenate(
         [
@@ -51,15 +77,17 @@ def _foreground_mask(small: np.ndarray) -> np.ndarray:
             lab[:, -border:].reshape(-1, 3),
         ]
     )
-    background = np.median(strips, axis=0)
-    dist = np.linalg.norm(lab - background, axis=2)
-    dist = cv2.GaussianBlur(np.clip(dist * 2, 0, 255).astype(np.uint8), (5, 5), 0)
-    otsu, _ = cv2.threshold(dist, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    _, mask = cv2.threshold(dist, max(otsu, 30), 255, cv2.THRESH_BINARY)
+    first = _threshold(np.linalg.norm(lab - np.median(strips, axis=0), axis=2))
+    first = cv2.dilate(first, np.ones((15, 15), np.uint8))
 
-    # Edges help with cards whose frame is close to the background colour.
-    gray = cv2.GaussianBlur(cv2.cvtColor(small, cv2.COLOR_BGR2GRAY), (5, 5), 0)
-    edges = cv2.Canny(gray, 40, 120)
+    # Second pass against the local background colour.
+    mask = _threshold(np.linalg.norm(lab - _local_background(lab, first), axis=2), floor=24)
+
+    # Colour edges catch card frames whose brightness matches the background.
+    edges = np.zeros(mask.shape, np.uint8)
+    for i, low in ((0, 30), (1, 12), (2, 12)):
+        channel = np.clip(lab[:, :, i], 0, 255).astype(np.uint8)
+        edges |= cv2.Canny(channel, low, low * 3)
     mask = cv2.bitwise_or(mask, edges)
 
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))

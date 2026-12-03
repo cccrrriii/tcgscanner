@@ -7,6 +7,7 @@ python.install_sources(
   'pipeline.py',
   'scanner.py',
   'scanworker.py',
+  'selftest.py',
   'settings.py',
   'window.py',
   subdir: 'tcgscanner',

@@ -4,6 +4,7 @@ import pytest
 from tcgscanner import ocr
 from tcgscanner.detect import find_cards
 from tcgscanner.games import GAMES
+from tcgscanner.games.yugioh import prefix_variants
 from tcgscanner.pipeline import identify
 from tests.synthetic import fake_scan
 
@@ -31,6 +32,20 @@ def test_finds_every_card(background):
         assert w == pytest.approx(697, rel=0.04)
 
 
+SEVEN = [
+    ("A-1", (45, 55), 2), ("A-2", (150, 57), -28),
+    ("A-3", (40, 152), 0), ("A-4", (125, 150), 35),
+    ("A-5", (35, 246), 0), ("A-6", (107, 248), 1), ("A-7", (180, 246), -1),
+]
+
+
+def test_uneven_background_and_dark_cards():
+    # Lid open: the background gets lighter towards the bottom and reaches the
+    # brightness of the dark (Xyz-like) card frames.
+    scan = fake_scan(SEVEN, background=(30, 20, 30), gradient=70, frame=(60, 70, 55))
+    assert len(find_cards(scan, YGO.aspect).cards) == 7
+
+
 def test_reading_order():
     scan = fake_scan(LAYOUT)
     centers = [c.corners.mean(axis=0) for c in find_cards(scan, YGO.aspect).cards]
@@ -50,4 +65,7 @@ def test_reads_set_codes_in_any_orientation(monkeypatch):
     scan = fake_scan(LAYOUT)
     cards = find_cards(scan, YGO.aspect).cards
     codes = [identify(YGO, card.image, i).code for i, card in enumerate(cards)]
-    assert codes == [code for code, _, _ in LAYOUT]
+    for read, (expected, _, _) in zip(codes, LAYOUT, strict=True):
+        # O and 0 look alike; the database lookup tries both spellings.
+        prefix, rest = read.split("-", 1)
+        assert expected in [f"{p}-{rest}" for p in prefix_variants(prefix)]

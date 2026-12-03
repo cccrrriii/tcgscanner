@@ -26,7 +26,7 @@ CODE_REGIONS = [
 ]
 WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 
-CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3})(?![0-9])")
+CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5})(?![0-9A-Z])")
 
 # Printed language marker -> YGOPRODeck language parameter.
 LANGUAGES = {
@@ -50,7 +50,13 @@ def parse_code(text: str) -> tuple[str, str, str] | None:
             continue
         if not any(c.isalpha() for c in prefix):
             continue
-        return prefix, marker, number.translate(_DIGIT_FIX)
+        number = number.translate(_DIGIT_FIX)
+        if len(number) > 3:
+            # OCR sometimes doubles a zero ("DEOO01"): card numbers have 3 digits.
+            if not number[: len(number) - 3].strip("0") == "":
+                continue
+            number = number[-3:]
+        return prefix, marker, number
     return None
 
 

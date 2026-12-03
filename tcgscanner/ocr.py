@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 
 import cv2
 import numpy as np
@@ -57,6 +58,26 @@ def read_text(
         cmd += ["-c", f"tessedit_char_whitelist={whitelist}"]
     try:
         proc = subprocess.run(cmd, input=png.tobytes(), capture_output=True, timeout=30)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as err:
+        _report(f"could not run tesseract: {err}")
         return ""
+    if proc.returncode != 0:
+        _report(proc.stderr.decode("utf-8", "replace").strip())
     return proc.stdout.decode("utf-8", "replace").strip()
+
+
+_reported: set[str] = set()
+
+
+def _report(message: str) -> None:
+    """Print an OCR problem once to stderr (visible when started from a terminal)."""
+    if message not in _reported:
+        _reported.add(message)
+        print(f"tcgscanner: OCR error: {message}", file=sys.stderr)
+
+
+def version() -> str:
+    if TESSERACT is None:
+        return ""
+    proc = subprocess.run([TESSERACT, "--version"], capture_output=True, text=True)
+    return (proc.stdout or proc.stderr).splitlines()[0] if (proc.stdout or proc.stderr) else ""

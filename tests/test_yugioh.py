@@ -16,6 +16,8 @@ YGO = GAMES["yugioh"]
         ("MP19-EN123", ("MP19", "EN", "123")),
         ("SDY - 006", ("SDY", "", "006")),
         ("RA01-DE042\n", ("RA01", "DE", "042")),
+        ("LOB-DEOO01", ("LOB", "DE", "001")),
+        ("LOB-DE1001", None),
         ("1234-5678", None),
         ("ATK/2500 DEF/2100", None),
     ],
