@@ -25,13 +25,33 @@ jobs:
 
   flatpak:
     runs-on: ubuntu-24.04
-    container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
-      options: --privileged
+    env:
+      APP_ID: io.github.cccrrriii.tcgscanner
     steps:
       - uses: actions/checkout@v4
-      - uses: flathub-infra/flatpak-github-actions/flatpak-builder@master
+      - name: Install flatpak-builder
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y flatpak flatpak-builder
+          flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Cache build
+        uses: actions/cache@v4
         with:
-          bundle: tcgscanner.flatpak
-          manifest-path: io.github.cccrrriii.tcgscanner.yml
-          cache-key: flatpak-builder-${{ github.sha }}
+          path: .flatpak-builder
+          key: flatpak-builder-${{ hashFiles('*.yml') }}-${{ github.sha }}
+          restore-keys: flatpak-builder-${{ hashFiles('*.yml') }}-
+      - name: Build
+        run: |
+          flatpak-builder --user --install-deps-from=flathub --disable-rofiles-fuse \
+            --force-clean --repo=repo build-dir $APP_ID.yml
+          flatpak build-bundle repo tcgscanner.flatpak $APP_ID \
+            --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
+      - name: Check the app starts its Python code
+        run: |
+          flatpak-builder --run build-dir $APP_ID.yml python3 -c \
+            "import cv2, numpy, sane, tcgscanner.pipeline; print('cv2', cv2.__version__, 'sane', sane.init())"
+          flatpak-builder --run build-dir $APP_ID.yml tesseract --list-langs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tcgscanner-x86_64
+          path: tcgscanner.flatpak

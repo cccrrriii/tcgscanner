@@ -39,7 +39,7 @@ flatpak run io.github.cccrrriii.tcgscanner
 ```
 
 Every push also builds a Flatpak bundle in GitHub Actions (`Flatpak` workflow, artifact
-`tcgscanner-x86_64`). Install a downloaded bundle with
+`tcgscanner-x86_64`). Unzip it and install the bundle with
 `flatpak install --user tcgscanner.flatpak`.
 
 **USB permissions:** the Flatpak talks to the scanner through libusb. Your system must
