@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 
+import cv2
 import numpy as np
 
 from .. import ocr
@@ -94,9 +95,13 @@ class YuGiOh(CardGame):
                 # below the code cannot confuse the OCR.
                 for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
                     line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
-                    for psm in (7, 8):
+                    # A light median filter removes the fine texture of foil
+                    # and holo frames that otherwise ends up in the letters.
+                    attempts = [(line, 7), (line, 8),
+                                (cv2.medianBlur(line, 3), 7), (cv2.medianBlur(line, 3), 8)]
+                    for image, psm in attempts:
                         parts = parse_code(ocr.read_text(
-                            line, psm=psm, whitelist=WHITELIST, text=text, target_height=110,
+                            image, psm=psm, whitelist=WHITELIST, text=text, target_height=110,
                         ))
                         if parts:
                             votes[format_code(parts)] += 1

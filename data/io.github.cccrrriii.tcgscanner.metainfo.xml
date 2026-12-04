@@ -71,6 +71,14 @@
   </categories>
 
   <releases>
+    <release version="0.2.1" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Set codes on foil and holo frames are read reliably</li>
+          <li>Zoom the preview with the mouse wheel, towards the pointer</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-04">
       <description>
         <ul>

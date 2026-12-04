@@ -56,24 +56,29 @@ def find_text_lines(
     size = max(3, int(text_height * 1.3)) | 1
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (size, size))
     op = cv2.MORPH_BLACKHAT if text == "dark" else cv2.MORPH_TOPHAT
-    response = cv2.morphologyEx(gray, op, kernel)
-    otsu, _ = cv2.threshold(response, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    # Foil and holo frames have a fine texture that looks like ink to the
+    # filter below; a median filter removes it but can also break thin
+    # letters, so both versions are searched.
+    smooth = cv2.medianBlur(gray, max(3, int(text_height * 0.17)) | 1)
     boxes: list[tuple[int, int, int, int]] = []
-    for threshold in sorted({max(int(otsu), thresholds[0]), *thresholds}, reverse=True):
-        _, binary = cv2.threshold(response, threshold, 255, cv2.THRESH_BINARY)
-        binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
-        # Drop frame borders: long thin horizontal structures.
-        long_line = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, w // 4), 1))
-        binary = cv2.subtract(binary, cv2.morphologyEx(binary, cv2.MORPH_OPEN, long_line))
-        # Join the letters of a line into one blob.
-        gap = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(text_height * 0.9)), 1))
-        joined = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, gap)
-        count, _, stats, _ = cv2.connectedComponentsWithStats(joined)
-        for x, y, bw, bh, _area in stats[1:count]:
-            box = (int(x), int(y), int(x + bw), int(y + bh))
-            if (0.6 * text_height <= bh <= 1.8 * text_height and bw >= 2.5 * text_height
-                    and not any(_overlap(box, other) > 0.7 for other in boxes)):
-                boxes.append(box)
+    for source in (gray, smooth):
+        response = cv2.morphologyEx(source, op, kernel)
+        otsu, _ = cv2.threshold(response, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+        for threshold in sorted({max(int(otsu), thresholds[0]), *thresholds}, reverse=True):
+            _, binary = cv2.threshold(response, threshold, 255, cv2.THRESH_BINARY)
+            binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+            # Drop frame borders: long thin horizontal structures.
+            long_line = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, w // 4), 1))
+            binary = cv2.subtract(binary, cv2.morphologyEx(binary, cv2.MORPH_OPEN, long_line))
+            # Join the letters of a line into one blob.
+            gap = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(text_height * 0.9)), 1))
+            joined = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, gap)
+            count, _, stats, _ = cv2.connectedComponentsWithStats(joined)
+            for x, y, bw, bh, _area in stats[1:count]:
+                box = (int(x), int(y), int(x + bw), int(y + bh))
+                if (0.6 * text_height <= bh <= 1.8 * text_height and bw >= 2.5 * text_height
+                        and not any(_overlap(box, other) > 0.7 for other in boxes)):
+                    boxes.append(box)
     return sorted(_merge_lines(boxes, text_height), key=lambda b: b[1])
 
 

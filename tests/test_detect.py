@@ -1,3 +1,6 @@
+from pathlib import Path
+
+import cv2
 import numpy as np
 import pytest
 
@@ -80,3 +83,16 @@ def test_reads_set_codes_in_any_orientation(monkeypatch):
         # O and 0 look alike; the database lookup tries both spellings.
         prefix, rest = read.split("-", 1)
         assert expected in [f"{p}-{rest}" for p in prefix_variants(prefix)]
+
+
+def test_reads_set_code_on_foil_frame():
+    """The holo texture of a foil frame must not hide the set code.
+
+    tests/data/foil_code.png is the set code area of a real 600 dpi scan; it is
+    put back at its place on an otherwise empty card.
+    """
+    crop = cv2.imread(str(Path(__file__).parent / "data" / "foil_code.png"))
+    card = np.full((2054, 1409, 3), 128, np.uint8)
+    y0, x0 = int(0.69 * 2054) + 20, int(0.45 * 1409) + 150
+    card[y0:y0 + crop.shape[0], x0:x0 + crop.shape[1]] = crop
+    assert GAMES["yugioh"].read_codes(card)[:1] == ["AMDE-DE022"]
