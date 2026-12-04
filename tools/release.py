@@ -52,7 +52,8 @@ def notes(version: str) -> str:
         "",
         "## Install",
         "",
-        "Download `tcgscanner-" + version + "-x86_64.flatpak` below, then:",
+        f"Download `tcgscanner-{version}-x86_64.flatpak` below (or `-aarch64` for ARM"
+        " computers such as a Raspberry Pi), then:",
         "",
         "```bash",
         f"flatpak install --user tcgscanner-{version}-x86_64.flatpak",

@@ -12,6 +12,7 @@ python.install_sources(
   'scanworker.py',
   'selftest.py',
   'settings.py',
+  'updates.py',
   'window.py',
   subdir: 'tcgscanner',
   pure: true,

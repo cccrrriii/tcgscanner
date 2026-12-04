@@ -45,6 +45,8 @@ class Settings:
     # Every FILENAME_PARTS id in the user's order, with whether it is used.
     filename_parts: list = field(default_factory=lambda: [["code", True], ["name", True],
                                                           ["rarity", False]])
+    check_updates: bool = True
+    last_update_check: float = 0.0
     enhance: int = 0  # index into enhance.LEVELS
 
     @classmethod

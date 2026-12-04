@@ -82,6 +82,7 @@
           <li>File names from set number, name and rarity in any order</li>
           <li>Optional colour enhancement, per card</li>
           <li>Zoomable preview, problem reports with debug info and recent scans</li>
+          <li>Tells you when a new version is available</li>
         </ul>
       </description>
     </release>

@@ -36,6 +36,7 @@ selling.
   arrow keys for the next card.
 - Rotate a card by 180° or remove it before saving.
 - Optionally keep every raw scan next to your cards.
+- Tells you when a new version is available (once a day, can be turned off).
 
 Supported games: **Yu-Gi-Oh!** More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
@@ -44,7 +45,7 @@ see [Help add more card games](#help-add-more-card-games).
 
 ### Flatpak from the releases page
 
-Download `tcgscanner-<version>-x86_64.flatpak` from the
+Download `tcgscanner-<version>-x86_64.flatpak` (or `-aarch64` for ARM computers) from the
 [latest release](https://github.com/cccrrriii/tcgscanner/releases/latest) and install it:
 
 ```bash
@@ -53,7 +54,7 @@ flatpak run io.github.cccrrriii.tcgscanner
 ```
 
 The GNOME runtime is installed from Flathub automatically if it is missing. The app
-does not update itself yet: install a newer release the same way. Development builds of
+tells you when a new version is out; install it the same way. Development builds of
 every commit are in the
 [Flatpak workflow](https://github.com/cccrrriii/tcgscanner/actions/workflows/flatpak.yml)
 (artifact `tcgscanner-x86_64`).
@@ -162,6 +163,18 @@ repository as test images, as already done for Yu-Gi-Oh!; the issue form asks fo
 permission. Only scan cards you own and leave out anything personal.
 
 Writing the support for a game yourself? See [Adding a card game](#adding-a-card-game).
+
+## Privacy
+
+TCG Scanner only goes online to look up cards (Yugipedia, YGOPRODeck: the set number
+is sent) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
+for the latest version. Scans never leave your computer unless you attach them to an
+issue yourself.
+
+## Contributing
+
+Bug reports, scans of other card games and code are all welcome: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## How it works
 
