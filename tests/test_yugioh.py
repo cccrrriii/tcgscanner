@@ -56,6 +56,8 @@ def test_lookup_german_name(monkeypatch):
     assert info.code == "LOB-DE001" and info.language == "de"
     assert info.rarity == "Ultra Rare"
     assert YGO.filename(info) == "LOB-DE001_Blauäugiger-w.-Drache"
+    assert YGO.filename(info, "code") == "LOB-DE001"
+    assert YGO.filename(info, "rarity") == "LOB-DE001_Blauäugiger-w.-Drache_Ultra-Rare"
 
 
 def test_lookup_falls_back_to_english(monkeypatch):
@@ -89,3 +91,20 @@ def test_lookup_corrects_ocr_confusion(monkeypatch):
         ("cardsetsinfo.php", (("setcode", "RA01-EN042"),)): dict(BEWD, set_code="RA01-EN042"),
     }))
     assert YGO.lookup("RAO1-DE042").code == "RA01-DE042"
+
+
+def test_lookup_lists_every_rarity_of_the_code(monkeypatch):
+    memory = {"id": 29599813, "name": "Purrely Pretty Memory", "set_name": "Amazing Defenders",
+              "set_code": "AMDE-EN022", "set_rarity": "Ultra Rare"}
+    card = {"data": [{"name": "Purrely Pretty Memory", "card_sets": [
+        {"set_code": "AMDE-EN022", "set_rarity": "Collector's Rare"},
+        {"set_code": "AMDE-EN022", "set_rarity": "Ultra Rare"},
+        {"set_code": "RA03-EN001", "set_rarity": "Secret Rare"},
+    ]}]}
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardsetsinfo.php", (("setcode", "AMDE-EN022"),)): memory,
+        ("cardinfo.php", (("id", "29599813"),)): card,
+    }))
+    info = YGO.lookup("AMDE-DE022")
+    assert info.name == "Purrely Pretty Memory"  # no German name in the database
+    assert info.rarities == ["Ultra Rare", "Collector's Rare"]

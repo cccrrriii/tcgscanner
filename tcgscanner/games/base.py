@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -21,6 +21,16 @@ class CardInfo:
     rarity: str = ""
     language: str = ""
     english_name: str = ""
+    # Every rarity this card was printed in under this code, most likely first.
+    rarities: list[str] = field(default_factory=list)
+
+
+# File name patterns the user can choose from: (id, label).
+FILENAME_FORMATS = [
+    ("code", "Number"),
+    ("name", "Number + Name"),
+    ("rarity", "Number + Name + Rarity"),
+]
 
 
 class CardGame(ABC):
@@ -28,6 +38,8 @@ class CardGame(ABC):
     display_name: str
     # Physical card size in millimetres, portrait (width, height).
     card_size_mm: tuple[float, float]
+    # Rarities the user can pick from when the database is unsure.
+    rarities: list[str] = []
 
     @property
     def aspect(self) -> float:
@@ -46,9 +58,14 @@ class CardGame(ABC):
     def lookup(self, code: str) -> CardInfo | None:
         """Find the card in an online database. None if unknown."""
 
-    def filename(self, info: CardInfo) -> str:
-        """File name without extension."""
-        return sanitize_filename(f"{info.code}_{info.name}")
+    def filename(self, info: CardInfo, fmt: str = "name") -> str:
+        """File name without extension; `fmt` is an id from FILENAME_FORMATS."""
+        parts = [info.code]
+        if fmt in ("name", "rarity"):
+            parts.append(info.name)
+        if fmt == "rarity" and info.rarity:
+            parts.append(info.rarity)
+        return sanitize_filename("_".join(part for part in parts if part))
 
 
 _UNSAFE = re.compile(r"[^\w\-.]+", re.UNICODE)

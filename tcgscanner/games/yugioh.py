@@ -78,10 +78,19 @@ def format_code(parts: tuple[str, str, str]) -> str:
     return f"{prefix}-{marker}{number}"
 
 
+# Offered in the rarity menu after the rarities known for the card.
+RARITIES = [
+    "Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Ultimate Rare",
+    "Ghost Rare", "Gold Rare", "Collector's Rare", "Starlight Rare",
+    "Quarter Century Secret Rare", "Platinum Secret Rare", "Prismatic Secret Rare",
+]
+
+
 class YuGiOh(CardGame):
     id = "yugioh"
     display_name = "Yu-Gi-Oh!"
     card_size_mm = (59.0, 86.0)
+    rarities = RARITIES
 
     def read_codes(self, card: np.ndarray) -> list[str]:
         h, w = card.shape[:2]
@@ -139,19 +148,34 @@ class YuGiOh(CardGame):
             return None
 
         language = LANGUAGES.get(marker, "")
-        name = entry["name"]
+        name, card = entry["name"], None
         if language:
             try:
-                data = http.get_json(f"{API}/cardinfo.php",
-                                     {"id": str(entry["id"]), "language": language})
-                name = data["data"][0]["name"]
+                card = http.get_json(f"{API}/cardinfo.php",
+                                     {"id": str(entry["id"]), "language": language})["data"][0]
+                name = card["name"]
             except (http.NotFound, KeyError, IndexError):
                 language = ""  # no translation known: keep the English name
+        rarity = entry.get("set_rarity", "")
         return CardInfo(
             name=name,
             code=format_code((prefix, marker, number)),
             set_name=entry.get("set_name", ""),
-            rarity=entry.get("set_rarity", ""),
+            rarity=rarity,
             language=language or "en",
             english_name=entry["name"],
+            rarities=self._rarities(entry, card, rarity),
         )
+
+    def _rarities(self, entry: dict, card: dict | None, rarity: str) -> list[str]:
+        """All rarities of the printing: the same code can exist as e.g. Ultra
+        Rare and Collector's Rare, and the scan cannot tell them apart."""
+        if not card or "card_sets" not in card:
+            try:
+                card = http.get_json(f"{API}/cardinfo.php", {"id": str(entry["id"])})["data"][0]
+            except (http.NotFound, KeyError, IndexError, OSError):
+                card = {}
+        code = entry.get("set_code", "").upper()
+        found = [s.get("set_rarity", "") for s in card.get("card_sets", [])
+                 if s.get("set_code", "").upper() == code]
+        return list(dict.fromkeys(r for r in [rarity, *found] if r))

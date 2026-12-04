@@ -25,6 +25,7 @@ class CardResult:
     info: CardInfo | None = None
     filename: str = ""
     message: str = ""
+    game: CardGame | None = None
     _enhanced: dict = field(default_factory=dict, repr=False, compare=False)
 
     def enhanced(self, strength: float) -> np.ndarray:
@@ -34,6 +35,12 @@ class CardResult:
         if strength not in self._enhanced:
             self._enhanced[strength] = enhance(self.image, strength)
         return self._enhanced[strength]
+
+    def name_as(self, fmt: str) -> str:
+        """Suggested file name in the format `fmt` (see FILENAME_FORMATS)."""
+        if self.info and self.game:
+            return self.game.filename(self.info, fmt)
+        return self.filename
 
     def rotate(self) -> None:
         self.image = cv2.rotate(self.image, cv2.ROTATE_180)
@@ -47,7 +54,7 @@ class ScanResult:
 
 
 def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
-    result = CardResult(image=image)
+    result = CardResult(image=image, game=game)
     candidates: list[str] = []
     for candidate in (image, cv2.rotate(image, cv2.ROTATE_180)):
         candidates = game.read_codes(candidate)

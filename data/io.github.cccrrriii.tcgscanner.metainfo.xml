@@ -71,6 +71,15 @@
   </categories>
 
   <releases>
+    <release version="0.3.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Choose the file name: number, number and name, or number, name and rarity</li>
+          <li>Rarity menu for every card, with a hint when one number exists in several rarities</li>
+          <li>Saving options are now visible in the window</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-04">
       <description>
         <ul>

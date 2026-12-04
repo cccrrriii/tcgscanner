@@ -14,6 +14,7 @@ import time
 
 from . import APP_NAME, enhance, ocr, pipeline, scanner
 from .games import GAMES
+from .games.base import FILENAME_FORMATS
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -57,7 +58,8 @@ class CardRow(Adw.PreferencesRow):
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
                        valign=Gtk.Align.CENTER)
         name_label = Gtk.Label(label="File name", xalign=0, css_classes=["caption", "dim-label"])
-        self.entry = Gtk.Entry(text=result.filename, hexpand=True)
+        self._auto_name = result.name_as(window.name_format)
+        self.entry = Gtk.Entry(text=self._auto_name, hexpand=True)
         self.entry.connect("changed", lambda *_: self.set_saved(None))
         suffix = Gtk.Label(label=".png", css_classes=["dim-label"])
         entry_box = Gtk.Box(spacing=6)
@@ -67,6 +69,8 @@ class CardRow(Adw.PreferencesRow):
         info.append(name_label)
         info.append(entry_box)
         info.append(self.status)
+        if result.info and result.game:
+            self._add_rarity_menu(info, result)
         box.append(info)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
@@ -90,6 +94,38 @@ class CardRow(Adw.PreferencesRow):
         from .games import sanitize_filename
 
         return sanitize_filename(self.entry.get_text())
+
+    def _add_rarity_menu(self, info: Gtk.Box, result: pipeline.CardResult):
+        known = result.info.rarities or ([result.info.rarity] if result.info.rarity else [])
+        self.rarities = list(dict.fromkeys([*known, *result.game.rarities]))
+        dropdown = Gtk.DropDown.new_from_strings(self.rarities)
+        if result.info.rarity in self.rarities:
+            dropdown.set_selected(self.rarities.index(result.info.rarity))
+        dropdown.connect("notify::selected", self.on_rarity_changed)
+        label = Gtk.Label(label="Rarity", css_classes=["caption", "dim-label"])
+        box = Gtk.Box(spacing=8)
+        box.append(label)
+        box.append(dropdown)
+        info.append(box)
+        if len(known) > 1:
+            info.append(Gtk.Label(
+                label=f"This number exists as {', '.join(known[:-1])} and {known[-1]}: check the card",
+                xalign=0, wrap=True, css_classes=["caption", "warning"]))
+
+    def on_rarity_changed(self, dropdown, _pspec):
+        info = self.result.info
+        info.rarity = self.rarities[dropdown.get_selected()]
+        self.result.message = " · ".join(p for p in (info.set_name, info.rarity) if p)
+        self.set_status(self.result.message)
+        self.apply_name_format()
+        self.set_saved(None)
+        logger.info("Rarity changed by the user: %s -> %s", info.code, info.rarity)
+
+    def apply_name_format(self):
+        """Follow the chosen file name format, unless the user typed a name."""
+        if self.entry.get_text() == self._auto_name:
+            self._auto_name = self.result.name_as(self.window.name_format)
+            self.entry.set_text(self._auto_name)
 
     @property
     def image(self) -> np.ndarray:
@@ -134,9 +170,6 @@ class Window(Adw.ApplicationWindow):
                                      tooltip_text="Open scanned images…"))
         menu = Gio.Menu()
         section = Gio.Menu()
-        section.append("Save Raw Scans Too", "win.keep-raw")
-        menu.append_section(None, section)
-        section = Gio.Menu()
         section.append("Report a Problem", "app.report")
         section.append("About TCG Scanner", "app.about")
         menu.append_section(None, section)
@@ -147,6 +180,7 @@ class Window(Adw.ApplicationWindow):
 
         page = Adw.PreferencesPage()
         page.add(self._build_settings_group())
+        page.add(self._build_save_group())
         self.cards_group = Adw.PreferencesGroup(title="Cards", description=TIPS)
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
         buttons.append(Gtk.Button(label="Clear", action_name="win.clear"))
@@ -174,17 +208,10 @@ class Window(Adw.ApplicationWindow):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
-        keep_raw = Gio.SimpleAction.new_stateful(
-            "keep-raw", None, GLib.Variant.new_boolean(self.settings.keep_raw))
-        keep_raw.connect("change-state", self.on_keep_raw)
-        self.add_action(keep_raw)
 
-    def on_keep_raw(self, action, value):
-        action.set_state(value)
-        self.settings.keep_raw = value.get_boolean()
+    def on_keep_raw(self, *_):
+        self.settings.keep_raw = self.raw_row.get_active()
         self.settings.save()
-        if self.settings.keep_raw:
-            self.toast("Raw scans will be saved in the “raw” folder next to the cards")
 
     def show_preview(self, row: "CardRow"):
         from .preview import CardPreview
@@ -231,12 +258,34 @@ class Window(Adw.ApplicationWindow):
         self.enhance_row.connect("notify::selected", self.on_enhance_changed)
         group.add(self.enhance_row)
 
+        return group
+
+    def _build_save_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Saving")
         self.folder_row = Adw.ActionRow(title="Save to", subtitle=self.settings.folder,
                                         subtitle_selectable=True)
         choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
         choose.connect("clicked", self.on_choose_folder)
         self.folder_row.add_suffix(choose)
         group.add(self.folder_row)
+
+        ids = [fmt for fmt, _ in FILENAME_FORMATS]
+        self.name_row = Adw.ComboRow(
+            title="File Name",
+            model=Gtk.StringList.new([label for _, label in FILENAME_FORMATS]),
+        )
+        if self.settings.filename_format in ids:
+            self.name_row.set_selected(ids.index(self.settings.filename_format))
+        self.name_row.connect("notify::selected", self.on_name_format_changed)
+        group.add(self.name_row)
+
+        self.raw_row = Adw.SwitchRow(
+            title="Save Raw Scans Too",
+            subtitle="The whole scan goes into the “raw” folder next to the cards",
+            active=self.settings.keep_raw,
+        )
+        self.raw_row.connect("notify::active", self.on_keep_raw)
+        group.add(self.raw_row)
         return group
 
     # --- helpers ------------------------------------------------------
@@ -337,6 +386,16 @@ class Window(Adw.ApplicationWindow):
                 row.set_saved(None)
 
         self.run_in_thread(work, done)
+
+    @property
+    def name_format(self) -> str:
+        return FILENAME_FORMATS[self.name_row.get_selected()][0]
+
+    def on_name_format_changed(self, *_):
+        self.settings.filename_format = self.name_format
+        self.settings.save()
+        for row in self.rows:
+            row.apply_name_format()
 
     def on_dpi_changed(self, *_):
         self.settings.dpi = RESOLUTIONS[self.dpi_row.get_selected()]

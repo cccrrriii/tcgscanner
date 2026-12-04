@@ -26,6 +26,7 @@ class Settings:
     dpi: int = 600
     folder: str = ""
     keep_raw: bool = False
+    filename_format: str = "name"  # id from games.base.FILENAME_FORMATS
     enhance: int = 0  # index into enhance.LEVELS
 
     @classmethod
