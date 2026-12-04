@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import APP_NAME, ocr, pipeline, scanner
+from . import APP_NAME, enhance, ocr, pipeline, scanner
 from .games import GAMES
 from .settings import Settings
 
@@ -91,8 +91,13 @@ class CardRow(Adw.PreferencesRow):
 
         return sanitize_filename(self.entry.get_text())
 
+    @property
+    def image(self) -> np.ndarray:
+        """The card as it will be saved: enhanced if the user chose so."""
+        return self.result.enhanced(self.window.enhance_strength)
+
     def update_picture(self):
-        self.picture.set_paintable(to_texture(self.result.image, THUMB_HEIGHT * 2))
+        self.picture.set_paintable(to_texture(self.image, THUMB_HEIGHT * 2))
 
     def set_status(self, text: str, warning: bool = False):
         self.status.set_text(text)
@@ -104,7 +109,7 @@ class CardRow(Adw.PreferencesRow):
             self.set_status(f"Saved as {path.name}")
 
     def on_rotate(self, *_):
-        self.result.image = cv2.rotate(self.result.image, cv2.ROTATE_180)
+        self.result.rotate()
         self.update_picture()
         self.set_saved(None)
         logger.info("Card rotated by the user: %s", self.stem)
@@ -216,6 +221,16 @@ class Window(Adw.ApplicationWindow):
         self.dpi_row.connect("notify::selected", self.on_dpi_changed)
         group.add(self.dpi_row)
 
+        self.enhance_row = Adw.ComboRow(
+            title="Enhance Colours",
+            subtitle="More contrast, colour and sharpness in the saved images",
+            model=Gtk.StringList.new([label for label, _ in enhance.LEVELS]),
+        )
+        if 0 <= self.settings.enhance < len(enhance.LEVELS):
+            self.enhance_row.set_selected(self.settings.enhance)
+        self.enhance_row.connect("notify::selected", self.on_enhance_changed)
+        group.add(self.enhance_row)
+
         self.folder_row = Adw.ActionRow(title="Save to", subtitle=self.settings.folder,
                                         subtitle_selectable=True)
         choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
@@ -249,6 +264,8 @@ class Window(Adw.ApplicationWindow):
         self.lookup_action("open").set_enabled(not self.busy)
         self.lookup_action("save").set_enabled(not self.busy and bool(self.rows))
         self.lookup_action("clear").set_enabled(not self.busy and bool(self.rows))
+        if hasattr(self, "enhance_row"):
+            self.enhance_row.set_sensitive(not self.busy)
 
     def run_in_thread(self, work, done):
         """Run `work()` in a thread, then `done(result, error)` in the main loop."""
@@ -296,6 +313,30 @@ class Window(Adw.ApplicationWindow):
     def on_game_changed(self, *_):
         self.settings.game = self.game.id
         self.settings.save()
+
+    @property
+    def enhance_strength(self) -> float:
+        return enhance.LEVELS[self.enhance_row.get_selected()][1]
+
+    def on_enhance_changed(self, *_):
+        self.settings.enhance = self.enhance_row.get_selected()
+        self.settings.save()
+        strength, rows = self.enhance_strength, list(self.rows)
+        if not rows:
+            return
+        self.set_busy(True, "Enhancing…")
+
+        def work():
+            for row in rows:
+                row.result.enhanced(strength)  # slow part, cached for the UI
+
+        def done(_result, _error):
+            self.set_busy(False)
+            for row in rows:
+                row.update_picture()
+                row.set_saved(None)
+
+        self.run_in_thread(work, done)
 
     def on_dpi_changed(self, *_):
         self.settings.dpi = RESOLUTIONS[self.dpi_row.get_selected()]
@@ -355,9 +396,10 @@ class Window(Adw.ApplicationWindow):
             self.set_busy(False)
             self.toast(str(error))
             return
-        game = self.game
+        game, strength = self.game, self.enhance_strength
 
         def progress(index, total, result):
+            result.enhanced(strength)  # in this thread, not in the UI
             GLib.idle_add(self.add_card, result)
             GLib.idle_add(self.title.set_subtitle, f"Identifying card {index} of {total}…")
 
@@ -423,7 +465,7 @@ class Window(Adw.ApplicationWindow):
             if row.saved_path:
                 continue
             try:
-                row.set_saved(pipeline.save_card(row.result.image, folder, row.stem))
+                row.set_saved(pipeline.save_card(row.image, folder, row.stem))
                 saved += 1
             except OSError as err:
                 logger.error("Saving %s failed: %s", row.stem, err)

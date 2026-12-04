@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 from .detect import find_cards
+from .enhance import enhance
 from .games import CardGame, CardInfo
 
 logger = logging.getLogger(__name__)
@@ -24,6 +25,19 @@ class CardResult:
     info: CardInfo | None = None
     filename: str = ""
     message: str = ""
+    _enhanced: dict = field(default_factory=dict, repr=False, compare=False)
+
+    def enhanced(self, strength: float) -> np.ndarray:
+        """The image with `enhance.enhance` applied; cached per strength."""
+        if not strength:
+            return self.image
+        if strength not in self._enhanced:
+            self._enhanced[strength] = enhance(self.image, strength)
+        return self._enhanced[strength]
+
+    def rotate(self) -> None:
+        self.image = cv2.rotate(self.image, cv2.ROTATE_180)
+        self._enhanced.clear()
 
 
 @dataclass

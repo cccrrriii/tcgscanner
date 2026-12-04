@@ -26,6 +26,7 @@ class Settings:
     dpi: int = 600
     folder: str = ""
     keep_raw: bool = False
+    enhance: int = 0  # index into enhance.LEVELS
 
     @classmethod
     def load(cls) -> "Settings":

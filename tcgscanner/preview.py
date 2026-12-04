@@ -174,11 +174,11 @@ class CardPreview(Adw.Dialog):
         from .window import to_texture
 
         self.row = row
-        self._texture = to_texture(row.result.image)
+        self._texture = to_texture(row.image)
         self._paintable = ZoomedTexture(self._texture)
         self.picture.set_paintable(self._paintable)
         self.title.set_title(f"{row.stem}.png")
-        h, w = row.result.image.shape[:2]
+        h, w = row.image.shape[:2]
         details = [f"{w} × {h} px"]
         if row.result.message:
             details.insert(0, row.result.message)

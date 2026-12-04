@@ -71,6 +71,13 @@
   </categories>
 
   <releases>
+    <release version="0.2.2" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Optional colour enhancement for the saved cards: more contrast, colour and sharpness</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-04">
       <description>
         <ul>
