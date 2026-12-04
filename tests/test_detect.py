@@ -1,9 +1,13 @@
+from pathlib import Path
+
+import cv2
 import numpy as np
 import pytest
 
 from tcgscanner import ocr
 from tcgscanner.detect import find_cards
 from tcgscanner.games import GAMES
+from tcgscanner.games.yugioh import prefix_variants
 from tcgscanner.pipeline import identify
 from tests.synthetic import fake_scan
 
@@ -31,6 +35,31 @@ def test_finds_every_card(background):
         assert w == pytest.approx(697, rel=0.04)
 
 
+SEVEN = [
+    ("A-1", (45, 55), 2), ("A-2", (150, 57), -28),
+    ("A-3", (40, 152), 0), ("A-4", (125, 150), 35),
+    ("A-5", (35, 246), 0), ("A-6", (107, 248), 1), ("A-7", (180, 246), -1),
+]
+
+
+def test_uneven_background_and_dark_cards():
+    # Lid open: the background gets lighter towards the bottom and reaches the
+    # brightness of the dark (Xyz-like) card frames.
+    scan = fake_scan(SEVEN, background=(30, 20, 30), gradient=70, frame=(60, 70, 55))
+    assert len(find_cards(scan, YGO.aspect).cards) == 7
+
+
+def test_close_cards_with_shadows_on_white():
+    # Lid closed: white background, shadows, cards only ~2 mm apart and one
+    # card almost touching the edge of the scan.
+    close = [
+        ("B-1", (31, 46), 1), ("B-2", (93, 45), -1), ("B-3", (155, 46), 0),
+        ("B-4", (32, 135), -2), ("B-5", (95, 136), 0),
+    ]
+    scan = fake_scan(close, background=(232, 232, 232), frame=(70, 75, 60), shadow=4)
+    assert len(find_cards(scan, YGO.aspect).cards) == 5
+
+
 def test_reading_order():
     scan = fake_scan(LAYOUT)
     centers = [c.corners.mean(axis=0) for c in find_cards(scan, YGO.aspect).cards]
@@ -50,4 +79,36 @@ def test_reads_set_codes_in_any_orientation(monkeypatch):
     scan = fake_scan(LAYOUT)
     cards = find_cards(scan, YGO.aspect).cards
     codes = [identify(YGO, card.image, i).code for i, card in enumerate(cards)]
-    assert codes == [code for code, _, _ in LAYOUT]
+    for read, (expected, _, _) in zip(codes, LAYOUT, strict=True):
+        # O and 0 look alike; the database lookup tries both spellings.
+        prefix, rest = read.split("-", 1)
+        assert expected in [f"{p}-{rest}" for p in prefix_variants(prefix)]
+
+
+def test_reads_set_code_on_foil_frame():
+    """The holo texture of a foil frame must not hide the set code.
+
+    tests/data/foil_code.png is the set code area of a real 600 dpi scan; it is
+    put back at its place on an otherwise empty card.
+    """
+    crop = cv2.imread(str(Path(__file__).parent / "data" / "foil_code.png"))
+    card = np.full((2054, 1409, 3), 128, np.uint8)
+    y0, x0 = int(0.69 * 2054) + 20, int(0.45 * 1409) + 150
+    card[y0:y0 + crop.shape[0], x0:x0 + crop.shape[1]] = crop
+    assert GAMES["yugioh"].read_codes(card)[:1] == ["AMDE-DE022"]
+
+
+def test_refine_corners_finds_the_real_edges():
+    """A coarse box that is a few pixels off (and slightly turned) is pulled
+    onto the card's real edges."""
+    from tcgscanner.detect import refine_corners
+    from tests.synthetic import fake_card
+
+    card = fake_card("LOB-DE001", dpi=300)
+    h, w = card.shape[:2]
+    canvas = np.full((h + 200, w + 200, 3), 240, np.uint8)
+    canvas[100:100 + h, 100:100 + w] = card
+    truth = np.array([[100, 100], [99 + w, 100], [99 + w, 99 + h], [100, 99 + h]], np.float32)
+    coarse = truth + np.array([[-7, -9], [-5, -6], [-3, 4], [-6, 3]], np.float32)
+    refined = refine_corners(canvas, coarse, 86 / 59)
+    assert np.abs(refined - truth).max() < 1.5

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from dataclasses import asdict, dataclass, fields
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
 from gi.repository import GLib
@@ -19,12 +19,33 @@ def default_folder() -> str:
     return os.path.join(pictures or GLib.get_home_dir(), "TCGScanner")
 
 
+def _clean_parts(parts) -> list:
+    """Repair a stored file name pattern: every part once, at least one used."""
+    from .games.base import FILENAME_PARTS
+
+    ids = [part for part, _ in FILENAME_PARTS]
+    clean = []
+    for item in parts if isinstance(parts, list) else []:
+        if (isinstance(item, list) and len(item) == 2 and item[0] in ids
+                and item[0] not in [c[0] for c in clean]):
+            clean.append([item[0], bool(item[1])])
+    clean += [[part, False] for part in ids if part not in [c[0] for c in clean]]
+    if not any(used for _, used in clean):
+        clean[0][1] = True
+    return clean
+
+
 @dataclass
 class Settings:
     scanner: str = ""
     game: str = "yugioh"
     dpi: int = 600
     folder: str = ""
+    keep_raw: bool = False
+    # Every FILENAME_PARTS id in the user's order, with whether it is used.
+    filename_parts: list = field(default_factory=lambda: [["code", True], ["name", True],
+                                                          ["rarity", False]])
+    enhance: int = 0  # index into enhance.LEVELS
 
     @classmethod
     def load(cls) -> "Settings":
@@ -35,6 +56,7 @@ class Settings:
         names = {f.name for f in fields(cls)}
         settings = cls(**{k: v for k, v in data.items() if k in names})
         settings.folder = settings.folder or default_folder()
+        settings.filename_parts = _clean_parts(settings.filename_parts)
         return settings
 
     def save(self) -> None:

@@ -24,8 +24,8 @@
       <li>Works with scanners supported by SANE, or with image files you already have</li>
     </ul>
     <p>
-      Yu-Gi-Oh! is supported, with card data from YGOPRODeck. More card games are planned.
-      This app is not affiliated with Konami, YGOPRODeck or any marketplace.
+      Yu-Gi-Oh! is supported, with card data from Yugipedia and YGOPRODeck. More card games are planned.
+      This app is not affiliated with Konami, Yugipedia, YGOPRODeck or any marketplace.
     </p>
   </description>
 
@@ -71,6 +71,96 @@
   </categories>
 
   <releases>
+    <release version="0.5.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Build the file name from set number, name and rarity in any order</li>
+          <li>PNG app icons for menus that do not show SVG icons</li>
+          <li>Recent scans for bug reports are stored as JPEG, small enough to attach to an issue</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.4.1" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Fix: colour enhancement failed with NumPy 2</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.4.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Card edges are found at full resolution: cut-out cards are no longer slightly crooked</li>
+          <li>Colour enhancement can be set for every card</li>
+          <li>The rarity menu only offers the rarities the card was printed in</li>
+          <li>The last 3 raw scans are kept for bug reports</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.3.1" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Card names in the card's language (German, French, Italian, Portuguese, Spanish) from Yugipedia</li>
+          <li>Rarities of the exact printing, e.g. German cards</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.3.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Choose the file name: number, number and name, or number, name and rarity</li>
+          <li>Rarity menu for every card, with a hint when one number exists in several rarities</li>
+          <li>Saving options are now visible in the window</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.2.2" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Optional colour enhancement for the saved cards: more contrast, colour and sharpness</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.2.1" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Set codes on foil and holo frames are read reliably</li>
+          <li>Zoom the preview with the mouse wheel, towards the pointer</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.2.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Click a card for a large preview with zoom</li>
+          <li>Log file and debug info in About → Troubleshooting</li>
+          <li>Menu → Report a Problem copies the debug info and opens the issue form</li>
+          <li>Option to keep the raw scans</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.3" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Separates cards that lie close together or whose shadows touch</li>
+          <li>Reads set codes line by line, so the effect text no longer confuses the OCR</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.2" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Finds dark cards on uneven backgrounds, e.g. with the lid open</li>
+          <li>Reads set codes more reliably</li>
+          <li>New self-test: python3 -m tcgscanner.selftest</li>
+        </ul>
+      </description>
+    </release>
+    <release version="0.1.1" date="2026-12-03">
+      <description>
+        <p>Fixed: the second scan failed with "Error during device I/O" on some scanners.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-03">
       <description>
         <p>First release: scan, detect and name Yu-Gi-Oh! cards.</p>

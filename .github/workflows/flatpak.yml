@@ -46,11 +46,8 @@ jobs:
             --force-clean --repo=repo build-dir $APP_ID.yml
           flatpak build-bundle repo tcgscanner.flatpak $APP_ID \
             --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo
-      - name: Check the app starts its Python code
-        run: |
-          flatpak-builder --run build-dir $APP_ID.yml python3 -c \
-            "import cv2, numpy, sane, tcgscanner.pipeline; print('cv2', cv2.__version__, 'sane', sane.init())"
-          flatpak-builder --run build-dir $APP_ID.yml tesseract --list-langs
+      - name: Self-test inside the Flatpak
+        run: flatpak-builder --run build-dir $APP_ID.yml python3 -m tcgscanner.selftest
       - uses: actions/upload-artifact@v4
         with:
           name: tcgscanner-x86_64

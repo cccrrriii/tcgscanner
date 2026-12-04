@@ -23,3 +23,16 @@ def test_scanner_output_conversion():
     assert bgr.dtype == np.uint8 and bgr.shape == (2, 3, 3)
     assert (bgr[..., 2] == 0xFF).all() and (bgr[..., 0] == 0).all()
     assert to_bgr(np.zeros((2, 3, 1), np.uint8)).shape == (2, 3, 3)
+
+
+def test_keep_recent_scans(tmp_path, monkeypatch):
+    import numpy as np
+
+    from tcgscanner import pipeline
+
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    image = np.zeros((40, 30, 3), np.uint8)
+    paths = [pipeline.keep_recent_scan(image, f"scan-{i}") for i in range(5)]
+    left = sorted(p.name for p in pipeline.recent_scans_dir().iterdir())
+    assert len(left) == pipeline.RECENT_SCANS
+    assert paths[-1].name in left and paths[-1].suffix == ".jpg"

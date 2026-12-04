@@ -9,10 +9,15 @@ import cv2
 import numpy as np
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from . import APP_NAME, ocr, pipeline, scanner
+import logging
+import time
+
+from . import APP_NAME, enhance, ocr, pipeline, scanner
 from .games import GAMES
+from .games.base import FILENAME_PARTS
 from .settings import Settings
 
+logger = logging.getLogger(__name__)
 RESOLUTIONS = [300, 600, 1200]
 THUMB_HEIGHT = 200
 TIPS = (
@@ -40,16 +45,22 @@ class CardRow(Adw.PreferencesRow):
         self.window = window
         self.result = result
         self.saved_path: Path | None = None
+        self.strength = window.enhance_strength
 
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
         self.picture.set_size_request(int(THUMB_HEIGHT / 1.46), THUMB_HEIGHT)
-        box.append(self.picture)
+        preview = Gtk.Button(child=self.picture, tooltip_text="Show Larger",
+                             css_classes=["flat", "card-thumbnail"])
+        preview.set_cursor(Gdk.Cursor.new_from_name("zoom-in"))
+        preview.connect("clicked", lambda *_: window.show_preview(self))
+        box.append(preview)
 
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
                        valign=Gtk.Align.CENTER)
         name_label = Gtk.Label(label="File name", xalign=0, css_classes=["caption", "dim-label"])
-        self.entry = Gtk.Entry(text=result.filename, hexpand=True)
+        self._auto_name = result.name_as(window.name_parts)
+        self.entry = Gtk.Entry(text=self._auto_name, hexpand=True)
         self.entry.connect("changed", lambda *_: self.set_saved(None))
         suffix = Gtk.Label(label=".png", css_classes=["dim-label"])
         entry_box = Gtk.Box(spacing=6)
@@ -59,6 +70,12 @@ class CardRow(Adw.PreferencesRow):
         info.append(name_label)
         info.append(entry_box)
         info.append(self.status)
+        # Per-card options, labels in one column.
+        self.options = Gtk.Grid(column_spacing=8, row_spacing=6, margin_top=2)
+        info.append(self.options)
+        self._add_colour_toggle()
+        if result.info and result.game:
+            self._add_rarity_menu(info, result)
         box.append(info)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
@@ -83,8 +100,78 @@ class CardRow(Adw.PreferencesRow):
 
         return sanitize_filename(self.entry.get_text())
 
+    def _option_label(self, text: str, row: int):
+        self.options.attach(Gtk.Label(label=text, xalign=0, css_classes=["caption", "dim-label"]),
+                            0, row, 1, 1)
+
+    def _add_colour_toggle(self):
+        self._option_label("Colours", 0)
+        toggles = Gtk.Box(css_classes=["linked"], halign=Gtk.Align.START)
+        self.colour_buttons: list[Gtk.ToggleButton] = []
+        group = None
+        for label, strength in enhance.LEVELS:
+            button = Gtk.ToggleButton(label=label, group=group,
+                                      active=strength == self.strength)
+            button.connect("toggled", self.on_colour_toggled, strength)
+            toggles.append(button)
+            self.colour_buttons.append(button)
+            group = group or button
+        self.options.attach(toggles, 1, 0, 1, 1)
+
+    def set_strength(self, strength: float):
+        """Called by the window when the default changes."""
+        for button, (_label, value) in zip(self.colour_buttons, enhance.LEVELS):
+            if value == strength:
+                button.set_active(True)
+
+    def on_colour_toggled(self, button: Gtk.ToggleButton, strength: float):
+        if not button.get_active() or strength == self.strength:
+            return
+        self.strength = strength
+        self.set_saved(None)
+        # Enhancing a 600 dpi card takes a moment: do it off the UI thread.
+        self.window.run_in_thread(lambda: self.result.enhanced(strength),
+                                  lambda *_: self.update_picture())
+
+    def _add_rarity_menu(self, info: Gtk.Box, result: pipeline.CardResult):
+        known = result.info.rarities or ([result.info.rarity] if result.info.rarity else [])
+        # Only the rarities this number was printed in; all of them if unknown.
+        self.rarities = known or list(result.game.rarities)
+        dropdown = Gtk.DropDown.new_from_strings(self.rarities)
+        if result.info.rarity in self.rarities:
+            dropdown.set_selected(self.rarities.index(result.info.rarity))
+        dropdown.connect("notify::selected", self.on_rarity_changed)
+        dropdown.set_sensitive(len(self.rarities) > 1)
+        dropdown.set_halign(Gtk.Align.START)
+        self._option_label("Rarity", 1)
+        self.options.attach(dropdown, 1, 1, 1, 1)
+        if len(known) > 1:
+            info.append(Gtk.Label(
+                label=f"This card exists as {', '.join(known[:-1])} and {known[-1]}: check the card",
+                xalign=0, wrap=True, css_classes=["caption", "warning"]))
+
+    def on_rarity_changed(self, dropdown, _pspec):
+        info = self.result.info
+        info.rarity = self.rarities[dropdown.get_selected()]
+        self.result.message = " · ".join(p for p in (info.set_name, info.rarity) if p)
+        self.set_status(self.result.message)
+        self.apply_name_format()
+        self.set_saved(None)
+        logger.info("Rarity changed by the user: %s -> %s", info.code, info.rarity)
+
+    def apply_name_format(self):
+        """Follow the chosen file name format, unless the user typed a name."""
+        if self.entry.get_text() == self._auto_name:
+            self._auto_name = self.result.name_as(self.window.name_parts)
+            self.entry.set_text(self._auto_name)
+
+    @property
+    def image(self) -> np.ndarray:
+        """The card as it will be saved: enhanced if the user chose so."""
+        return self.result.enhanced(self.strength)
+
     def update_picture(self):
-        self.picture.set_paintable(to_texture(self.result.image, THUMB_HEIGHT * 2))
+        self.picture.set_paintable(to_texture(self.image, THUMB_HEIGHT * 2))
 
     def set_status(self, text: str, warning: bool = False):
         self.status.set_text(text)
@@ -96,9 +183,10 @@ class CardRow(Adw.PreferencesRow):
             self.set_status(f"Saved as {path.name}")
 
     def on_rotate(self, *_):
-        self.result.image = cv2.rotate(self.result.image, cv2.ROTATE_180)
+        self.result.rotate()
         self.update_picture()
         self.set_saved(None)
+        logger.info("Card rotated by the user: %s", self.stem)
 
 
 class Window(Adw.ApplicationWindow):
@@ -119,7 +207,10 @@ class Window(Adw.ApplicationWindow):
                                      action_name="win.open",
                                      tooltip_text="Open scanned images…"))
         menu = Gio.Menu()
-        menu.append("About TCG Scanner", "app.about")
+        section = Gio.Menu()
+        section.append("Report a Problem", "app.report")
+        section.append("About TCG Scanner", "app.about")
+        menu.append_section(None, section)
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                        primary=True, tooltip_text="Main Menu"))
         self.spinner = Gtk.Spinner()
@@ -127,8 +218,12 @@ class Window(Adw.ApplicationWindow):
 
         page = Adw.PreferencesPage()
         page.add(self._build_settings_group())
-        self.cards_group = Adw.PreferencesGroup(title="Cards", description=TIPS)
-        buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        page.add(self._build_save_group())
+        self.cards_group = Adw.PreferencesGroup(title="Cards")
+        self.placeholder = Adw.ActionRow(title="No cards yet", subtitle=TIPS)
+        self.placeholder.add_prefix(Gtk.Image(icon_name="scanner-symbolic", pixel_size=32))
+        self.cards_group.add(self.placeholder)
+        buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER, margin_start=12)
         buttons.append(Gtk.Button(label="Clear", action_name="win.clear"))
         buttons.append(Gtk.Button(label="Save All", action_name="win.save",
                                   css_classes=["suggested-action"]))
@@ -154,6 +249,38 @@ class Window(Adw.ApplicationWindow):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
+
+    def _raw_scan_info(self) -> Gtk.MenuButton:
+        text = Gtk.Label(
+            label=(f"Raw scans help to fix problems: if a card is not found or read wrongly, "
+                   f"please attach the raw scan to your bug report.\n\n"
+                   f"The last {pipeline.RECENT_SCANS} scans are always kept for this, even "
+                   f"with this switch off. Turn it on to keep every scan next to your cards."),
+            wrap=True, max_width_chars=40, xalign=0,
+        )
+        show = Gtk.Button(label="Show Recent Scans", halign=Gtk.Align.START)
+        show.connect("clicked", self.on_show_recent_scans)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=6,
+                      margin_bottom=6, margin_start=6, margin_end=6)
+        box.append(text)
+        box.append(show)
+        return Gtk.MenuButton(icon_name="help-about-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text="Why raw scans?", css_classes=["flat"],
+                              popover=Gtk.Popover(child=box))
+
+    def on_show_recent_scans(self, *_):
+        folder = pipeline.recent_scans_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        Gtk.FileLauncher(file=Gio.File.new_for_path(str(folder))).launch(self, None, None)
+
+    def on_keep_raw(self, *_):
+        self.settings.keep_raw = self.raw_row.get_active()
+        self.settings.save()
+
+    def show_preview(self, row: "CardRow"):
+        from .preview import CardPreview
+
+        CardPreview(self, row).present(self)
 
     def _build_settings_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title="Scan")
@@ -185,12 +312,60 @@ class Window(Adw.ApplicationWindow):
         self.dpi_row.connect("notify::selected", self.on_dpi_changed)
         group.add(self.dpi_row)
 
+        self.enhance_row = Adw.ComboRow(
+            title="Enhance Colours",
+            subtitle="More contrast, colour and sharpness. Each card can be changed",
+            model=Gtk.StringList.new([label for label, _ in enhance.LEVELS]),
+        )
+        if 0 <= self.settings.enhance < len(enhance.LEVELS):
+            self.enhance_row.set_selected(self.settings.enhance)
+        self.enhance_row.connect("notify::selected", self.on_enhance_changed)
+        group.add(self.enhance_row)
+
+        return group
+
+    def _build_save_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Saving")
         self.folder_row = Adw.ActionRow(title="Save to", subtitle=self.settings.folder,
                                         subtitle_selectable=True)
         choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
         choose.connect("clicked", self.on_choose_folder)
         self.folder_row.add_suffix(choose)
         group.add(self.folder_row)
+
+        # File name: one row per part, each with a check box and up / down
+        # buttons. The rows are fixed slots that show the parts in their order.
+        self.name_row = Adw.ExpanderRow(title="File Name")
+        self._name_slots = []
+        self._updating_slots = False
+        count = len(FILENAME_PARTS)
+        for index in range(count):
+            check = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+            check.connect("toggled", self.on_name_part_toggled, index)
+            up = Gtk.Button(icon_name="go-up-symbolic", valign=Gtk.Align.CENTER,
+                            tooltip_text="Move Up", css_classes=["flat"], sensitive=index > 0)
+            up.connect("clicked", self.on_name_part_moved, index, -1)
+            down = Gtk.Button(icon_name="go-down-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text="Move Down", css_classes=["flat"],
+                              sensitive=index < count - 1)
+            down.connect("clicked", self.on_name_part_moved, index, 1)
+            slot = Adw.ActionRow(activatable_widget=check)
+            slot.add_prefix(check)
+            slot.add_suffix(up)
+            slot.add_suffix(down)
+            self.name_row.add_row(slot)
+            self._name_slots.append((slot, check))
+        self._show_name_parts()
+        group.add(self.name_row)
+
+        self.raw_row = Adw.SwitchRow(
+            title="Save Raw Scans Too",
+            subtitle="The whole scan goes into the “raw” folder next to the cards",
+            active=self.settings.keep_raw,
+        )
+        self.raw_row.connect("notify::active", self.on_keep_raw)
+        self.raw_row.add_suffix(self._raw_scan_info())
+        group.add(self.raw_row)
         return group
 
     # --- helpers ------------------------------------------------------
@@ -218,6 +393,10 @@ class Window(Adw.ApplicationWindow):
         self.lookup_action("open").set_enabled(not self.busy)
         self.lookup_action("save").set_enabled(not self.busy and bool(self.rows))
         self.lookup_action("clear").set_enabled(not self.busy and bool(self.rows))
+        if hasattr(self, "enhance_row"):
+            self.enhance_row.set_sensitive(not self.busy)
+        if hasattr(self, "placeholder"):
+            self.placeholder.set_visible(not self.rows)
 
     def run_in_thread(self, work, done):
         """Run `work()` in a thread, then `done(result, error)` in the main loop."""
@@ -226,6 +405,7 @@ class Window(Adw.ApplicationWindow):
             try:
                 result, error = work(), None
             except Exception as err:  # reported to the user
+                logger.exception("Background task failed")
                 result, error = None, err
             GLib.idle_add(done, result, error)
 
@@ -265,6 +445,66 @@ class Window(Adw.ApplicationWindow):
         self.settings.game = self.game.id
         self.settings.save()
 
+    @property
+    def enhance_strength(self) -> float:
+        return enhance.LEVELS[self.enhance_row.get_selected()][1]
+
+    def on_enhance_changed(self, *_):
+        """The default for new cards; also applied to the cards on screen."""
+        self.settings.enhance = self.enhance_row.get_selected()
+        self.settings.save()
+        strength, rows = self.enhance_strength, list(self.rows)
+        if not rows:
+            return
+        self.set_busy(True, "Enhancing…")
+
+        def work():
+            for row in rows:
+                row.result.enhanced(strength)  # slow part, cached for the UI
+
+        def done(_result, _error):
+            self.set_busy(False)
+            for row in rows:
+                row.set_strength(strength)
+
+        self.run_in_thread(work, done)
+
+    @property
+    def name_parts(self) -> list[str]:
+        """The file name parts the user chose, in their order."""
+        return [part for part, used in self.settings.filename_parts if used]
+
+    def _show_name_parts(self):
+        labels = dict(FILENAME_PARTS)
+        used_count = len(self.name_parts)
+        self._updating_slots = True
+        for (slot, check), (part, used) in zip(self._name_slots, self.settings.filename_parts):
+            slot.set_title(labels[part])
+            check.set_active(used)
+            # At least one part must stay: a file needs a name.
+            check.set_sensitive(not (used and used_count == 1))
+        self._updating_slots = False
+        self.name_row.set_subtitle(" + ".join(labels[p] for p in self.name_parts))
+
+    def _name_parts_changed(self):
+        self.settings.save()
+        self._show_name_parts()
+        for row in self.rows:
+            row.apply_name_format()
+
+    def on_name_part_toggled(self, check: Gtk.CheckButton, index: int):
+        if self._updating_slots:
+            return
+        self.settings.filename_parts[index][1] = check.get_active()
+        self._name_parts_changed()
+
+    def on_name_part_moved(self, _button, index: int, step: int):
+        parts = self.settings.filename_parts
+        other = index + step
+        if 0 <= other < len(parts):
+            parts[index], parts[other] = parts[other], parts[index]
+            self._name_parts_changed()
+
     def on_dpi_changed(self, *_):
         self.settings.dpi = RESOLUTIONS[self.dpi_row.get_selected()]
         self.settings.save()
@@ -276,8 +516,24 @@ class Window(Adw.ApplicationWindow):
         if not 0 <= index < len(self.scanners):
             return
         name, dpi = self.scanners[index].name, self.settings.dpi
+        keep_raw, folder = self.settings.keep_raw, Path(self.settings.folder) / "raw"
+
+        def work():
+            image = scanner.scan(name, dpi)
+            GLib.idle_add(self.title.set_subtitle, "Saving raw scan…")
+            stem = time.strftime(f"scan-%Y%m%d-%H%M%S-{dpi}dpi")
+            try:
+                recent = pipeline.keep_recent_scan(image, stem)
+                logger.info("Raw scan kept for bug reports: %s", recent)
+                if keep_raw:  # lossless, for the user's own archive
+                    path = pipeline.save_card(image, folder, stem)
+                    logger.info("Raw scan saved: %s", path)
+            except OSError as err:
+                logger.error("Could not store the raw scan: %s", err)
+            return [image]
+
         self.set_busy(True, "Scanning…")
-        self.run_in_thread(lambda: [scanner.scan(name, dpi)], self._process_images)
+        self.run_in_thread(work, self._process_images)
 
     def on_open(self, *_):
         filters = Gio.ListStore.new(Gtk.FileFilter)
@@ -313,9 +569,10 @@ class Window(Adw.ApplicationWindow):
             self.set_busy(False)
             self.toast(str(error))
             return
-        game = self.game
+        game, strength = self.game, self.enhance_strength
 
         def progress(index, total, result):
+            result.enhanced(strength)  # in this thread, not in the UI
             GLib.idle_add(self.add_card, result)
             GLib.idle_add(self.title.set_subtitle, f"Identifying card {index} of {total}…")
 
@@ -381,13 +638,15 @@ class Window(Adw.ApplicationWindow):
             if row.saved_path:
                 continue
             try:
-                row.set_saved(pipeline.save_card(row.result.image, folder, row.stem))
+                row.set_saved(pipeline.save_card(row.image, folder, row.stem))
                 saved += 1
             except OSError as err:
+                logger.error("Saving %s failed: %s", row.stem, err)
                 errors.append(str(err))
         if errors:
             self.toast(f"Could not save: {errors[0]}")
         if saved:
+            logger.info("%d card(s) saved to %s", saved, folder)
             self.toast(f"{saved} card(s) saved", "Open Folder", "win.open-folder")
 
     def on_open_folder(self, *_):

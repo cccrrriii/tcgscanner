@@ -1,15 +1,19 @@
 """Yu-Gi-Oh! TCG support.
 
 Cards are identified by the set code printed below the artwork (for example
-"LOB-DE001"). Names, sets and rarities come from the YGOPRODeck API
-(https://ygoprodeck.com/api-guide/).
+"LOB-DE001"). Names, sets and rarities come from Yugipedia
+(https://yugipedia.com), which lists every printing with its own number,
+name and rarities in each language. The YGOPRODeck API
+(https://ygoprodeck.com/api-guide/) is the fallback.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import Counter
 
+import cv2
 import numpy as np
 
 from .. import ocr
@@ -17,16 +21,23 @@ from . import http
 from .base import CardGame, CardInfo
 
 API = "https://db.ygoprodeck.com/api/v7"
+logger = logging.getLogger(__name__)
+WIKI = "https://yugipedia.com/api.php"
+# Language -> Yugipedia property with the card's name in that language.
+WIKI_NAMES = {"de": "German name", "fr": "French name", "it": "Italian name",
+              "pt": "Portuguese name", "es": "Spanish name"}
 
 # Regions (x0, y0, x1, y1, as fractions of the card) where the set code is printed.
 CODE_REGIONS = [
-    (0.50, 0.700, 0.97, 0.790),  # most cards: right, below the artwork
-    (0.03, 0.700, 0.55, 0.790),  # left, below the artwork
-    (0.03, 0.915, 0.60, 0.985),  # Pendulum monsters: bottom left
+    (0.45, 0.690, 0.98, 0.790),  # most cards: right, below the artwork
+    (0.02, 0.690, 0.55, 0.790),  # left, below the artwork
+    (0.02, 0.900, 0.60, 0.990),  # Pendulum monsters: bottom left
 ]
+# Height of the set code's capital letters as a fraction of the card height.
+CODE_TEXT_HEIGHT = 0.0135
 WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 
-CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3})(?![0-9])")
+CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5})(?![0-9A-Z])")
 
 # Printed language marker -> YGOPRODeck language parameter.
 LANGUAGES = {
@@ -34,6 +45,7 @@ LANGUAGES = {
     "FR": "fr", "F": "fr",
     "IT": "it", "I": "it",
     "PT": "pt", "P": "pt",
+    "SP": "es", "S": "es",
 }
 KNOWN_MARKERS = {"", "EN", "E", "DE", "G", "FR", "F", "IT", "I", "PT", "P", "SP", "S",
                  "JP", "JA", "J", "KR", "K", "AE", "A"}
@@ -50,7 +62,13 @@ def parse_code(text: str) -> tuple[str, str, str] | None:
             continue
         if not any(c.isalpha() for c in prefix):
             continue
-        return prefix, marker, number.translate(_DIGIT_FIX)
+        number = number.translate(_DIGIT_FIX)
+        if len(number) > 3:
+            # OCR sometimes doubles a zero ("DEOO01"): card numbers have 3 digits.
+            if not number[: len(number) - 3].strip("0") == "":
+                continue
+            number = number[-3:]
+        return prefix, marker, number
     return None
 
 
@@ -61,6 +79,10 @@ def prefix_variants(prefix: str, limit: int = 8) -> list[str]:
     for char in prefix:
         variants = [v + alt for v in variants for alt in options.get(char, char)][:64]
     valid = [v for v in dict.fromkeys(variants) if 2 <= len(v) <= 4]
+    if not valid and len(prefix) == 5:
+        # Set prefixes have at most 4 characters: OCR added one, usually a bit
+        # of the frame pattern in front of the code.
+        valid = prefix_variants(prefix[1:], limit) + prefix_variants(prefix[:-1], limit)
     return valid[:limit] or [prefix]
 
 
@@ -69,40 +91,133 @@ def format_code(parts: tuple[str, str, str]) -> str:
     return f"{prefix}-{marker}{number}"
 
 
+# Offered in the rarity menu after the rarities known for the card.
+RARITIES = [
+    "Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Ultimate Rare",
+    "Ghost Rare", "Gold Rare", "Collector's Rare", "Starlight Rare",
+    "Quarter Century Secret Rare", "Platinum Secret Rare", "Prismatic Secret Rare",
+]
+
+
 class YuGiOh(CardGame):
     id = "yugioh"
     display_name = "Yu-Gi-Oh!"
     card_size_mm = (59.0, 86.0)
+    rarities = RARITIES
 
     def read_codes(self, card: np.ndarray) -> list[str]:
         h, w = card.shape[:2]
+        text_height = CODE_TEXT_HEIGHT * h
+        pad = max(2, int(text_height * 0.25))
         votes: Counter[str] = Counter()
         for x0, y0, x1, y1 in CODE_REGIONS:
-            crop = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+            region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
             for text in ("dark", "light"):  # XYZ cards print the code in white
-                for psm, height in ((11, 150), (7, 150), (11, 300), (7, 300)):
-                    parts = parse_code(ocr.read_text(
-                        crop, psm=psm, whitelist=WHITELIST, text=text,
-                        target_height=max(height, crop.shape[0]),
-                    ))
-                    if parts:
-                        votes[format_code(parts)] += 1
-                    if votes and votes.most_common(1)[0][1] >= 3:
-                        return [code for code, _ in votes.most_common()]
+                # Read each line of small text on its own, so the effect text
+                # below the code cannot confuse the OCR.
+                for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
+                    line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
+                    # A light median filter removes the fine texture of foil
+                    # and holo frames that otherwise ends up in the letters.
+                    attempts = [(line, 7), (line, 8),
+                                (cv2.medianBlur(line, 3), 7), (cv2.medianBlur(line, 3), 8)]
+                    for image, psm in attempts:
+                        parts = parse_code(ocr.read_text(
+                            image, psm=psm, whitelist=WHITELIST, text=text, target_height=110,
+                        ))
+                        if parts:
+                            votes[format_code(parts)] += 1
+                            break
+                if votes:
+                    return [code for code, _ in votes.most_common()]
+        # Fallback: OCR whole regions.
+        for x0, y0, x1, y1 in CODE_REGIONS:
+            region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+            for text in ("dark", "light"):
+                parts = parse_code(ocr.read_text(region, psm=11, whitelist=WHITELIST, text=text,
+                                                 target_height=max(300, region.shape[0])))
+                if parts:
+                    votes[format_code(parts)] += 1
             if votes:
                 break
-        if not votes:
-            # Last resort: search the whole lower half of the card.
-            lower = card[int(0.5 * h):, :]
-            parts = parse_code(ocr.read_text(lower, psm=11, target_height=lower.shape[0]))
-            if parts:
-                votes[format_code(parts)] += 1
         return [code for code, _ in votes.most_common()]
 
     def lookup(self, code: str) -> CardInfo | None:
         parts = parse_code(code)
         if not parts:
             return None
+        _, marker, number = parts
+        language = LANGUAGES.get(marker, "")
+        wiki_error: OSError | None = None
+        for prefix in prefix_variants(parts[0]):
+            try:
+                info = self._lookup_wiki(format_code((prefix, marker, number)), language)
+            except OSError as err:  # Yugipedia down: YGOPRODeck can still answer
+                wiki_error = err
+                break
+            if info:
+                return info
+        info = self._lookup_ygoprodeck(parts, language)
+        if info and language and info.language == "en" and not wiki_error:
+            # YGOPRODeck lacks many translations; Yugipedia has them by card name.
+            try:
+                name = self._wiki_name(info.english_name, language)
+            except OSError:
+                name = ""
+            if name:
+                info.name, info.language = name, language
+        return info
+
+    def _wiki_ask(self, query: str) -> dict:
+        try:
+            data = http.get_json(WIKI, {"action": "ask", "format": "json", "query": query},
+                                 min_interval=0.5)
+        except http.NotFound:
+            return {}
+        results = data.get("query", {}).get("results") or {}
+        return results if isinstance(results, dict) else {}
+
+    def _lookup_wiki(self, printed: str, language: str) -> CardInfo | None:
+        name_property = WIKI_NAMES.get(language)
+        query = f"[[Card number::{printed}]]|?Set contains|?Rarity|limit=5"
+        if name_property:
+            query += f"|?Set contains.{name_property}=Name"
+        name = english = set_name = ""
+        rarities: list[str] = []
+        for subject, result in self._wiki_ask(query).items():
+            out = result.get("printouts", {})
+            cards = [c.get("fulltext", "") for c in out.get("Set contains", [])]
+            english = english or next((c for c in cards if c), "")
+            name = name or next((n for n in out.get("Name", []) if n), "")
+            rarities += [r.get("fulltext", "") for r in out.get("Rarity", [])]
+            if not set_name:
+                set_name = subject.split("#")[0].removeprefix("Set Card Lists:")
+                set_name = re.sub(r"\s*\((?:TCG|OCG)[^)]*\)$", "", set_name)
+        if not english:
+            return None
+        rarities = list(dict.fromkeys(r for r in rarities if r))
+        logger.debug("Yugipedia: %s -> %s / %s %s", printed, english, name, rarities)
+        return CardInfo(
+            name=name or english,
+            code=printed,
+            set_name=set_name,
+            rarity=rarities[0] if rarities else "",
+            language=language if name else "en",
+            english_name=english,
+            rarities=rarities,
+        )
+
+    def _wiki_name(self, english: str, language: str) -> str:
+        prop = WIKI_NAMES.get(language)
+        if not prop or not english or any(c in english for c in "[]|"):
+            return ""
+        for result in self._wiki_ask(f"[[{english}]]|?{prop}").values():
+            names = result.get("printouts", {}).get(prop, [])
+            if names:
+                return names[0]
+        return ""
+
+    def _lookup_ygoprodeck(self, parts: tuple[str, str, str], language: str) -> CardInfo | None:
         _, marker, number = parts
         entry = None
         for prefix in prefix_variants(parts[0]):
@@ -117,20 +232,34 @@ class YuGiOh(CardGame):
         if not entry or "name" not in entry:
             return None
 
-        language = LANGUAGES.get(marker, "")
-        name = entry["name"]
+        name, card = entry["name"], None
         if language:
             try:
-                data = http.get_json(f"{API}/cardinfo.php",
-                                     {"id": str(entry["id"]), "language": language})
-                name = data["data"][0]["name"]
+                card = http.get_json(f"{API}/cardinfo.php",
+                                     {"id": str(entry["id"]), "language": language})["data"][0]
+                name = card["name"]
             except (http.NotFound, KeyError, IndexError):
                 language = ""  # no translation known: keep the English name
+        rarity = entry.get("set_rarity", "")
         return CardInfo(
             name=name,
             code=format_code((prefix, marker, number)),
             set_name=entry.get("set_name", ""),
-            rarity=entry.get("set_rarity", ""),
+            rarity=rarity,
             language=language or "en",
             english_name=entry["name"],
+            rarities=self._rarities(entry, card, rarity),
         )
+
+    def _rarities(self, entry: dict, card: dict | None, rarity: str) -> list[str]:
+        """All rarities of the printing: the same code can exist as e.g. Ultra
+        Rare and Collector's Rare, and the scan cannot tell them apart."""
+        if not card or "card_sets" not in card:
+            try:
+                card = http.get_json(f"{API}/cardinfo.php", {"id": str(entry["id"])})["data"][0]
+            except (http.NotFound, KeyError, IndexError, OSError):
+                card = {}
+        code = entry.get("set_code", "").upper()
+        found = [s.get("set_rarity", "") for s in card.get("card_sets", [])
+                 if s.get("set_code", "").upper() == code]
+        return list(dict.fromkeys(r for r in [rarity, *found] if r))
