@@ -42,16 +42,21 @@ see [Help add more card games](#help-add-more-card-games).
 
 ## Install
 
-### Flatpak bundle from GitHub Actions
+### Flatpak from the releases page
 
-Every commit builds a Flatpak in GitHub Actions. Open the latest successful run of the
-[Flatpak workflow](https://github.com/cccrrriii/tcgscanner/actions/workflows/flatpak.yml),
-download the artifact **tcgscanner-x86_64** and install it:
+Download `tcgscanner-<version>-x86_64.flatpak` from the
+[latest release](https://github.com/cccrrriii/tcgscanner/releases/latest) and install it:
 
 ```bash
-unzip -o tcgscanner-x86_64.zip
-flatpak install --user tcgscanner.flatpak
+flatpak install --user tcgscanner-*-x86_64.flatpak
+flatpak run io.github.cccrrriii.tcgscanner
 ```
+
+The GNOME runtime is installed from Flathub automatically if it is missing. The app
+does not update itself yet: install a newer release the same way. Development builds of
+every commit are in the
+[Flatpak workflow](https://github.com/cccrrriii/tcgscanner/actions/workflows/flatpak.yml)
+(artifact `tcgscanner-x86_64`).
 
 A Flathub release is planned.
 
@@ -78,6 +83,15 @@ python3 -m tcgscanner
 ```
 
 Tests: `python3 -m pytest`
+
+### Making a release
+
+1. Set the new version in `tcgscanner/__init__.py` and `meson.build`, and add a
+   `<release>` with notes at the top of `data/io.github.cccrrriii.tcgscanner.metainfo.xml`.
+2. Merge to `main`, then tag and push: `git tag v1.2.3 && git push origin v1.2.3`.
+3. GitHub Actions checks that the versions match the tag, builds and tests the Flatpak
+   and publishes a release with the bundle, its SHA-256 checksum and the notes from the
+   metainfo file.
 
 ## Tips for good scans
 

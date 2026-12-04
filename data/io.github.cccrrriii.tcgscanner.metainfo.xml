@@ -71,6 +71,20 @@
   </categories>
 
   <releases>
+    <release version="0.6.0" date="2026-12-04">
+      <description>
+        <p>First public release.</p>
+        <ul>
+          <li>Scan with any SANE scanner or open image files</li>
+          <li>Finds every card on the scan and cuts it out straight</li>
+          <li>Reads the set number, also on foil and holo cards, and looks up name, set and rarity in the card's language</li>
+          <li>Rarity menu for cards printed in several rarities</li>
+          <li>File names from set number, name and rarity in any order</li>
+          <li>Optional colour enhancement, per card</li>
+          <li>Zoomable preview, problem reports with debug info and recent scans</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-04">
       <description>
         <ul>

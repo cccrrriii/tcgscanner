@@ -2,4 +2,4 @@
 
 APP_ID = "io.github.cccrrriii.tcgscanner"
 APP_NAME = "TCG Scanner"
-VERSION = "0.5.0"
+VERSION = "0.6.0"
