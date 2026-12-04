@@ -12,7 +12,8 @@ it as a PNG named after the card — ready to upload to an online marketplace.
 - Reads the set code printed on the card (e.g. `LOB-DE001`) with Tesseract OCR and
   looks the card up online: name, set and rarity.
 - Uses the card name in the card's own language (German cards get German names).
-- Lets you check and edit every file name before saving.
+- Lets you check and edit every file name before saving; click a card for a
+  large, zoomable preview to check the scan quality.
 - Works with every scanner supported by [SANE](http://www.sane-project.org/)
   (tested target: Canon CanoScan LiDE 400), or with image files you already have.
 
@@ -57,6 +58,29 @@ python3 -m tcgscanner
 ```
 
 Tests: `python3 -m pytest`
+
+## Reporting problems
+
+1. Open the app menu (☰) → **Report a Problem**. This copies the debug info
+   (versions, scanner, the last lines of the log) and opens the issue form.
+2. Paste the debug info into the form and describe what happened.
+3. For detection or OCR problems, turn on menu → **Save Raw Scans Too**, scan
+   again and attach the raw scan from the `raw` folder next to your cards.
+
+The log file is at
+`~/.var/app/io.github.cccrrriii.tcgscanner/.local/state/tcgscanner/tcgscanner.log`
+(Flatpak) or `~/.local/state/tcgscanner/tcgscanner.log`. Start the app with
+`TCGSCANNER_DEBUG=1` to also print debug messages in the terminal:
+
+```bash
+flatpak run --env=TCGSCANNER_DEBUG=1 io.github.cccrrriii.tcgscanner
+```
+
+To check OCR, card detection and the scanner without the user interface:
+
+```bash
+flatpak run --command=python3 io.github.cccrrriii.tcgscanner -m tcgscanner.selftest
+```
 
 ## How it works
 

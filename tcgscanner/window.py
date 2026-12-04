@@ -9,10 +9,14 @@ import cv2
 import numpy as np
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
+import logging
+import time
+
 from . import APP_NAME, ocr, pipeline, scanner
 from .games import GAMES
 from .settings import Settings
 
+logger = logging.getLogger(__name__)
 RESOLUTIONS = [300, 600, 1200]
 THUMB_HEIGHT = 200
 TIPS = (
@@ -44,7 +48,11 @@ class CardRow(Adw.PreferencesRow):
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
         self.picture.set_size_request(int(THUMB_HEIGHT / 1.46), THUMB_HEIGHT)
-        box.append(self.picture)
+        preview = Gtk.Button(child=self.picture, tooltip_text="Show Larger",
+                             css_classes=["flat", "card-thumbnail"])
+        preview.set_cursor(Gdk.Cursor.new_from_name("zoom-in"))
+        preview.connect("clicked", lambda *_: window.show_preview(self))
+        box.append(preview)
 
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
                        valign=Gtk.Align.CENTER)
@@ -99,6 +107,7 @@ class CardRow(Adw.PreferencesRow):
         self.result.image = cv2.rotate(self.result.image, cv2.ROTATE_180)
         self.update_picture()
         self.set_saved(None)
+        logger.info("Card rotated by the user: %s", self.stem)
 
 
 class Window(Adw.ApplicationWindow):
@@ -119,7 +128,13 @@ class Window(Adw.ApplicationWindow):
                                      action_name="win.open",
                                      tooltip_text="Open scanned images…"))
         menu = Gio.Menu()
-        menu.append("About TCG Scanner", "app.about")
+        section = Gio.Menu()
+        section.append("Save Raw Scans Too", "win.keep-raw")
+        menu.append_section(None, section)
+        section = Gio.Menu()
+        section.append("Report a Problem", "app.report")
+        section.append("About TCG Scanner", "app.about")
+        menu.append_section(None, section)
         header.pack_end(Gtk.MenuButton(icon_name="open-menu-symbolic", menu_model=menu,
                                        primary=True, tooltip_text="Main Menu"))
         self.spinner = Gtk.Spinner()
@@ -154,6 +169,22 @@ class Window(Adw.ApplicationWindow):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
+        keep_raw = Gio.SimpleAction.new_stateful(
+            "keep-raw", None, GLib.Variant.new_boolean(self.settings.keep_raw))
+        keep_raw.connect("change-state", self.on_keep_raw)
+        self.add_action(keep_raw)
+
+    def on_keep_raw(self, action, value):
+        action.set_state(value)
+        self.settings.keep_raw = value.get_boolean()
+        self.settings.save()
+        if self.settings.keep_raw:
+            self.toast("Raw scans will be saved in the “raw” folder next to the cards")
+
+    def show_preview(self, row: "CardRow"):
+        from .preview import CardPreview
+
+        CardPreview(self, row).present(self)
 
     def _build_settings_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title="Scan")
@@ -226,6 +257,7 @@ class Window(Adw.ApplicationWindow):
             try:
                 result, error = work(), None
             except Exception as err:  # reported to the user
+                logger.exception("Background task failed")
                 result, error = None, err
             GLib.idle_add(done, result, error)
 
@@ -276,8 +308,18 @@ class Window(Adw.ApplicationWindow):
         if not 0 <= index < len(self.scanners):
             return
         name, dpi = self.scanners[index].name, self.settings.dpi
+        keep_raw, folder = self.settings.keep_raw, Path(self.settings.folder) / "raw"
+
+        def work():
+            image = scanner.scan(name, dpi)
+            if keep_raw:
+                GLib.idle_add(self.title.set_subtitle, "Saving raw scan…")
+                path = pipeline.save_card(image, folder, time.strftime(f"scan-%Y%m%d-%H%M%S-{dpi}dpi"))
+                logger.info("Raw scan saved: %s", path)
+            return [image]
+
         self.set_busy(True, "Scanning…")
-        self.run_in_thread(lambda: [scanner.scan(name, dpi)], self._process_images)
+        self.run_in_thread(work, self._process_images)
 
     def on_open(self, *_):
         filters = Gio.ListStore.new(Gtk.FileFilter)
@@ -384,10 +426,12 @@ class Window(Adw.ApplicationWindow):
                 row.set_saved(pipeline.save_card(row.result.image, folder, row.stem))
                 saved += 1
             except OSError as err:
+                logger.error("Saving %s failed: %s", row.stem, err)
                 errors.append(str(err))
         if errors:
             self.toast(f"Could not save: {errors[0]}")
         if saved:
+            logger.info("%d card(s) saved to %s", saved, folder)
             self.toast(f"{saved} card(s) saved", "Open Folder", "win.open-folder")
 
     def on_open_folder(self, *_):

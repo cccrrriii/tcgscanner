@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import threading
 import time
@@ -15,6 +16,7 @@ from pathlib import Path
 from .. import VERSION
 
 USER_AGENT = f"TCGScanner/{VERSION} (+https://github.com/cccrrriii/tcgscanner)"
+logger = logging.getLogger(__name__)
 _lock = threading.Lock()
 _last_request = 0.0
 
@@ -57,9 +59,15 @@ def get_json(url: str, params: dict[str, str], min_interval: float = 0.1):
         with urllib.request.urlopen(request, timeout=15) as response:
             body = json.load(response)
     except urllib.error.HTTPError as err:
+        logger.debug("GET %s -> HTTP %s", full, err.code)
         if err.code in (400, 404):
             cached.write_text(json.dumps({"not_found": True}), "utf-8")
             raise NotFound(full) from err
+        logger.warning("GET %s failed: HTTP %s", full, err.code)
         raise
+    except OSError as err:
+        logger.warning("GET %s failed: %s", full, err)
+        raise
+    logger.debug("GET %s -> OK", full)
     cached.write_text(json.dumps({"body": body}), "utf-8")
     return body

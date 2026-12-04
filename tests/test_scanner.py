@@ -21,6 +21,7 @@ def test_list_scanners(fake_sane):
     assert scanner.list_scanners() == [
         scanner.Scanner("pixma:FAKE", "CANON CanoScan LiDE 400")
     ]
+    assert scanner.sane_version == "1.4.0"
 
 
 def test_repeated_scans_release_the_device(fake_sane):

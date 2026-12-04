@@ -1,0 +1,42 @@
+name: Bug report
+description: Something does not work (scanning, card detection, names, saving…)
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! The quickest way to fill in the debug info:
+        open the app menu (☰) → **Report a Problem**. The debug info is then
+        already in your clipboard — paste it below.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+  - type: input
+    id: scanner
+    attributes:
+      label: Scanner model
+      placeholder: e.g. Canon CanoScan LiDE 400
+  - type: dropdown
+    id: game
+    attributes:
+      label: Card game
+      options: ["Yu-Gi-Oh!", "Other"]
+  - type: textarea
+    id: debug
+    attributes:
+      label: Debug info
+      description: Menu (☰) → Report a Problem, or About → Troubleshooting → Debug Information.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: scan
+    attributes:
+      label: Scan (optional, but very helpful for detection problems)
+      description: |
+        Turn on menu (☰) → **Save Raw Scans Too**, scan again, and attach the PNG
+        from the `raw` folder next to your saved cards (zip it if it is large).

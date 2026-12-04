@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 import subprocess
-import sys
 
 import cv2
 import numpy as np
 
 TESSERACT = shutil.which("tesseract")
+logger = logging.getLogger(__name__)
 
 
 def available() -> bool:
@@ -134,10 +135,10 @@ _reported: set[str] = set()
 
 
 def _report(message: str) -> None:
-    """Print an OCR problem once to stderr (visible when started from a terminal)."""
+    """Log an OCR problem once."""
     if message not in _reported:
         _reported.add(message)
-        print(f"tcgscanner: OCR error: {message}", file=sys.stderr)
+        logger.warning("OCR error: %s", message)
 
 
 def version() -> str:

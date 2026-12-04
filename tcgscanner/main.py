@@ -8,9 +8,11 @@ import gi
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
-from gi.repository import Adw, Gio, Gtk  # noqa: E402
+from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
 
-from . import APP_ID, APP_NAME, VERSION  # noqa: E402
+from . import APP_ID, APP_NAME, VERSION, log  # noqa: E402
+
+ISSUES_URL = "https://github.com/cccrrriii/tcgscanner/issues/new?template=bug_report.yml"
 
 
 class Application(Adw.Application):
@@ -20,7 +22,8 @@ class Application(Adw.Application):
         self.set_accels_for_action("win.open", ["<Control>o"])
         self.set_accels_for_action("win.save", ["<Control><Shift>s"])
         self.set_accels_for_action("app.quit", ["<Control>q"])
-        for name, callback in (("about", self.on_about), ("quit", lambda *_: self.quit())):
+        for name, callback in (("about", self.on_about), ("report", self.on_report),
+                               ("quit", lambda *_: self.quit())):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
@@ -40,11 +43,32 @@ class Application(Adw.Application):
             license_type=Gtk.License.GPL_3_0,
             website="https://github.com/cccrrriii/tcgscanner",
             issue_url="https://github.com/cccrrriii/tcgscanner/issues",
+            debug_info=self._debug_info(),
+            debug_info_filename="tcgscanner-debug-info.txt",
             comments="Scan trading cards, cut them out and name the images after the card.\n\n"
             "Card data: YGOPRODeck. This app is not affiliated with Konami or Cardmarket.",
         )
         about.present(self.get_active_window())
 
+    def _debug_info(self) -> str:
+        from . import scanner
+
+        log.facts["SANE"] = scanner.sane_version or "not queried yet"
+        try:
+            return log.debug_info()
+        except Exception:  # never let the report break the About dialog
+            log.logger.exception("Could not build the debug info")
+            return "Debug info unavailable, see the log file."
+
+    def on_report(self, *_):
+        """Copy the debug info and open the issue form on GitHub."""
+        window = self.get_active_window()
+        window.get_clipboard().set_content(Gdk.ContentProvider.new_for_value(self._debug_info()))
+        Gtk.UriLauncher(uri=ISSUES_URL).launch(window, None, None)
+        if hasattr(window, "toast"):
+            window.toast("Debug info copied: paste it into the issue form")
+
 
 def main() -> int:
+    log.setup()
     return Application().run(sys.argv)

@@ -25,10 +25,14 @@ def _set(device, option: str, value) -> None:
         pass  # not every scanner has every option
 
 
-def list_devices() -> None:
+def list_devices(version) -> None:
     devices = sane.get_devices()
-    print(json.dumps([[name, f"{vendor} {model}".strip()]
-                      for name, vendor, model, _type in devices]))
+    if isinstance(version, tuple) and len(version) >= 4:
+        version = ".".join(str(part) for part in version[1:4])
+    print(json.dumps({
+        "sane": str(version or ""),
+        "devices": [[name, f"{vendor} {model}".strip()] for name, vendor, model, _type in devices],
+    }))
 
 
 def scan(name: str, dpi: int, output: str) -> None:
@@ -53,10 +57,10 @@ def scan(name: str, dpi: int, output: str) -> None:
 
 
 def main(argv: list[str]) -> int:
-    sane.init()
+    version = sane.init()
     try:
         if argv[:1] == ["list"]:
-            list_devices()
+            list_devices(version)
         elif len(argv) == 4 and argv[0] == "scan":
             scan(argv[1], int(argv[2]), argv[3])
         else:

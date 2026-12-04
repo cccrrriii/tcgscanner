@@ -25,6 +25,7 @@ class Settings:
     game: str = "yugioh"
     dpi: int = 600
     folder: str = ""
+    keep_raw: bool = False
 
     @classmethod
     def load(cls) -> "Settings":

@@ -24,6 +24,7 @@ def _log(text):
 def init():
     _state["init"] += 1
     _log("init")
+    return (17039360, 1, 4, 0)
 
 
 def exit():

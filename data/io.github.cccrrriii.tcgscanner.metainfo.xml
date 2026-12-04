@@ -71,6 +71,16 @@
   </categories>
 
   <releases>
+    <release version="0.2.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Click a card for a large preview with zoom</li>
+          <li>Log file and debug info in About → Troubleshooting</li>
+          <li>Menu → Report a Problem copies the debug info and opens the issue form</li>
+          <li>Option to keep the raw scans</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-12-04">
       <description>
         <ul>

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
@@ -11,6 +13,8 @@ import numpy as np
 
 from .detect import find_cards
 from .games import CardGame, CardInfo
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -36,7 +40,9 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
         if candidates:
             result.image, result.code = candidate, candidates[0]
             break
+    logger.debug("Card %d: OCR candidates %s", index, candidates)
     if not candidates:
+        logger.info("Card %d: no set code read", index)
         result.filename = f"card-{index:02d}"
         result.message = "Set code not readable: enter the name yourself."
         return result
@@ -48,7 +54,10 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
                 result.code = code
                 break
     except OSError as err:
+        logger.warning("Card %d: card database not reachable: %s", index, err)
         result.message = f"Card database not reachable ({err})."
+    logger.info("Card %d: code %s -> %s", index, result.code,
+                result.info.name if result.info else "not found")
     if result.info:
         result.filename = game.filename(result.info)
         result.message = " · ".join(
@@ -66,7 +75,11 @@ def process(
     game: CardGame,
     on_card: Callable[[int, int, CardResult], None] | None = None,
 ) -> ScanResult:
+    start = time.monotonic()
     detection = find_cards(image, game.aspect)
+    logger.info("%s: %d card(s) found in %d x %d px image (%.1f s)%s", game.display_name,
+                len(detection.cards), image.shape[1], image.shape[0], time.monotonic() - start,
+                "; " + " ".join(detection.warnings) if detection.warnings else "")
     scan = ScanResult(warnings=list(detection.warnings))
     total = len(detection.cards)
     for index, card in enumerate(detection.cards, start=1):
