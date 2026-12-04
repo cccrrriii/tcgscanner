@@ -91,13 +91,54 @@ def _foreground_mask(small: np.ndarray) -> np.ndarray:
     mask = cv2.bitwise_or(mask, edges)
 
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (7, 7))
-    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel, iterations=2)
+    # Small closing only: a larger one would bridge narrow gaps between cards.
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8), iterations=1)
     # Fill holes so each card becomes one solid blob.
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     filled = np.zeros_like(mask)
     cv2.drawContours(filled, contours, -1, 255, thickness=cv2.FILLED)
     # Remove thin noise and separate cards that are barely touching.
     return cv2.morphologyEx(filled, cv2.MORPH_OPEN, kernel, iterations=2)
+
+
+def _card_like(rect, area: float, aspect: float, tolerance: float, grow: float = 0.0) -> bool:
+    """Does a blob with minimum-area rectangle `rect` look like a card?
+
+    `grow` is added to both sides of the rectangle (to undo an erosion).
+    """
+    (_, _), (rw, rh), _ = rect
+    if min(rw, rh) == 0:
+        return False
+    ratio = (max(rw, rh) + 2 * grow) / (min(rw, rh) + 2 * grow)
+    return abs(ratio - aspect) / aspect <= tolerance and area / (rw * rh) >= 0.85
+
+
+def _split_blob(contour, shape, aspect: float, tolerance: float, min_area: float):
+    """Separate cards that touch (or whose shadows touch) by eroding the blob.
+
+    Returns minimum-area rectangles of the cards found, in blob coordinates.
+    """
+    blob = np.zeros(shape, np.uint8)
+    cv2.drawContours(blob, [contour], -1, 255, thickness=cv2.FILLED)
+    kernel = np.ones((3, 3), np.uint8)
+    found = []
+    for k in range(2, 60, 2):
+        eroded = cv2.erode(blob, kernel, iterations=k)
+        if not eroded.any():
+            break
+        parts, _ = cv2.findContours(eroded, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        for part in parts:
+            area = cv2.contourArea(part)
+            rect = cv2.minAreaRect(part)
+            if area < min_area * 0.5 or not _card_like(rect, area, aspect, tolerance, grow=k):
+                continue
+            (cx, cy), (rw, rh), angle = rect
+            grown = ((cx, cy), (rw + 2 * k, rh + 2 * k), angle)
+            found.append(grown)
+            # Remove this card from the blob and keep splitting the rest.
+            cv2.fillPoly(blob, [cv2.boxPoints(grown).astype(np.int32)], 0)
+            blob = cv2.erode(cv2.dilate(blob, kernel, iterations=1), kernel, iterations=1)
+    return found
 
 
 def warp_card(image: np.ndarray, corners: np.ndarray, aspect: float) -> np.ndarray:
@@ -133,21 +174,21 @@ def find_cards(
     total_area = small.shape[0] * small.shape[1]
     found: list[tuple[np.ndarray, tuple[float, float]]] = []
     rejected_large = 0
+    min_area = min_area_fraction * total_area
     for contour in contours:
         area = cv2.contourArea(contour)
-        if area < min_area_fraction * total_area:
+        if area < min_area:
             continue
-        (cx, cy), (rw, rh), _ = rect = cv2.minAreaRect(contour)
-        if min(rw, rh) == 0:
-            continue
-        ratio = max(rw, rh) / min(rw, rh)
-        solidity = area / (rw * rh)
-        if abs(ratio - aspect) / aspect > aspect_tolerance or solidity < 0.85:
-            if area > 0.03 * total_area:
+        rect = cv2.minAreaRect(contour)
+        if _card_like(rect, area, aspect, aspect_tolerance):
+            rects = [rect]
+        else:
+            rects = _split_blob(contour, mask.shape, aspect, aspect_tolerance, min_area)
+            if not rects and area > 0.03 * total_area:
                 rejected_large += 1
-            continue
-        box = cv2.boxPoints(rect) / scale
-        found.append((order_corners(box), (cx / scale, cy / scale)))
+        for (cx, cy), size, angle in rects:
+            box = cv2.boxPoints(((cx, cy), size, angle)) / scale
+            found.append((order_corners(box), (cx / scale, cy / scale)))
 
     if rejected_large:
         result.warnings.append(

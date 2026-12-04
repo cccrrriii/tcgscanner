@@ -39,6 +39,69 @@ def _prepare(image: np.ndarray, target_height: int, text: str) -> np.ndarray:
     return cv2.copyMakeBorder(binary, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
 
 
+def find_text_lines(
+    image: np.ndarray, text_height: float, text: str = "dark",
+    thresholds: tuple[int, ...] = (30, 45, 60),
+) -> list[tuple[int, int, int, int]]:
+    """Find lines of small text (dark or light) and return their boxes, top to bottom.
+
+    `text_height` is the expected height of capital letters in pixels. Long
+    horizontal lines (card frames) and large shapes are ignored. Frames differ
+    in colour and texture, so several contrast thresholds are tried and their
+    results merged.
+    """
+    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
+    h, w = gray.shape
+    size = max(3, int(text_height * 1.3)) | 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (size, size))
+    op = cv2.MORPH_BLACKHAT if text == "dark" else cv2.MORPH_TOPHAT
+    response = cv2.morphologyEx(gray, op, kernel)
+    otsu, _ = cv2.threshold(response, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    boxes: list[tuple[int, int, int, int]] = []
+    for threshold in sorted({max(int(otsu), thresholds[0]), *thresholds}, reverse=True):
+        _, binary = cv2.threshold(response, threshold, 255, cv2.THRESH_BINARY)
+        binary = cv2.morphologyEx(binary, cv2.MORPH_OPEN, np.ones((2, 2), np.uint8))
+        # Drop frame borders: long thin horizontal structures.
+        long_line = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, w // 4), 1))
+        binary = cv2.subtract(binary, cv2.morphologyEx(binary, cv2.MORPH_OPEN, long_line))
+        # Join the letters of a line into one blob.
+        gap = cv2.getStructuringElement(cv2.MORPH_RECT, (max(3, int(text_height * 0.9)), 1))
+        joined = cv2.morphologyEx(binary, cv2.MORPH_CLOSE, gap)
+        count, _, stats, _ = cv2.connectedComponentsWithStats(joined)
+        for x, y, bw, bh, _area in stats[1:count]:
+            box = (int(x), int(y), int(x + bw), int(y + bh))
+            if (0.6 * text_height <= bh <= 1.8 * text_height and bw >= 2.5 * text_height
+                    and not any(_overlap(box, other) > 0.7 for other in boxes)):
+                boxes.append(box)
+    return sorted(_merge_lines(boxes, text_height), key=lambda b: b[1])
+
+
+def _merge_lines(boxes, text_height: float):
+    """Join boxes on the same line separated by a small gap (e.g. at a hyphen)."""
+    boxes = sorted(boxes)
+    merged: list[tuple[int, int, int, int]] = []
+    for box in boxes:
+        for i, other in enumerate(merged):
+            overlap = min(box[3], other[3]) - max(box[1], other[1])
+            gap = box[0] - other[2]
+            if overlap > 0.5 * min(box[3] - box[1], other[3] - other[1]) and gap < 1.5 * text_height:
+                merged[i] = (min(box[0], other[0]), min(box[1], other[1]),
+                             max(box[2], other[2]), max(box[3], other[3]))
+                break
+        else:
+            merged.append(box)
+    return merged
+
+
+def _overlap(a, b) -> float:
+    """Intersection over union of two boxes."""
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union else 0.0
+
+
 def read_text(
     image: np.ndarray,
     psm: int = 7,
@@ -61,8 +124,9 @@ def read_text(
     except (OSError, subprocess.TimeoutExpired) as err:
         _report(f"could not run tesseract: {err}")
         return ""
-    if proc.returncode != 0:
-        _report(proc.stderr.decode("utf-8", "replace").strip())
+    message = proc.stderr.decode("utf-8", "replace").strip()
+    if proc.returncode != 0 and message:
+        _report(message)
     return proc.stdout.decode("utf-8", "replace").strip()
 
 

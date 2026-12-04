@@ -46,6 +46,17 @@ def test_uneven_background_and_dark_cards():
     assert len(find_cards(scan, YGO.aspect).cards) == 7
 
 
+def test_close_cards_with_shadows_on_white():
+    # Lid closed: white background, shadows, cards only ~2 mm apart and one
+    # card almost touching the edge of the scan.
+    close = [
+        ("B-1", (31, 46), 1), ("B-2", (93, 45), -1), ("B-3", (155, 46), 0),
+        ("B-4", (32, 135), -2), ("B-5", (95, 136), 0),
+    ]
+    scan = fake_scan(close, background=(232, 232, 232), frame=(70, 75, 60), shadow=4)
+    assert len(find_cards(scan, YGO.aspect).cards) == 5
+
+
 def test_reading_order():
     scan = fake_scan(LAYOUT)
     centers = [c.corners.mean(axis=0) for c in find_cards(scan, YGO.aspect).cards]

@@ -20,10 +20,12 @@ API = "https://db.ygoprodeck.com/api/v7"
 
 # Regions (x0, y0, x1, y1, as fractions of the card) where the set code is printed.
 CODE_REGIONS = [
-    (0.50, 0.700, 0.97, 0.790),  # most cards: right, below the artwork
-    (0.03, 0.700, 0.55, 0.790),  # left, below the artwork
-    (0.03, 0.915, 0.60, 0.985),  # Pendulum monsters: bottom left
+    (0.45, 0.690, 0.98, 0.790),  # most cards: right, below the artwork
+    (0.02, 0.690, 0.55, 0.790),  # left, below the artwork
+    (0.02, 0.900, 0.60, 0.990),  # Pendulum monsters: bottom left
 ]
+# Height of the set code's capital letters as a fraction of the card height.
+CODE_TEXT_HEIGHT = 0.0135
 WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 
 CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5})(?![0-9A-Z])")
@@ -82,27 +84,35 @@ class YuGiOh(CardGame):
 
     def read_codes(self, card: np.ndarray) -> list[str]:
         h, w = card.shape[:2]
+        text_height = CODE_TEXT_HEIGHT * h
+        pad = max(2, int(text_height * 0.25))
         votes: Counter[str] = Counter()
         for x0, y0, x1, y1 in CODE_REGIONS:
-            crop = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+            region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
             for text in ("dark", "light"):  # XYZ cards print the code in white
-                for psm, height in ((11, 150), (7, 150), (11, 300), (7, 300)):
-                    parts = parse_code(ocr.read_text(
-                        crop, psm=psm, whitelist=WHITELIST, text=text,
-                        target_height=max(height, crop.shape[0]),
-                    ))
-                    if parts:
-                        votes[format_code(parts)] += 1
-                    if votes and votes.most_common(1)[0][1] >= 3:
-                        return [code for code, _ in votes.most_common()]
+                # Read each line of small text on its own, so the effect text
+                # below the code cannot confuse the OCR.
+                for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
+                    line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
+                    for psm in (7, 8):
+                        parts = parse_code(ocr.read_text(
+                            line, psm=psm, whitelist=WHITELIST, text=text, target_height=110,
+                        ))
+                        if parts:
+                            votes[format_code(parts)] += 1
+                            break
+                if votes:
+                    return [code for code, _ in votes.most_common()]
+        # Fallback: OCR whole regions.
+        for x0, y0, x1, y1 in CODE_REGIONS:
+            region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+            for text in ("dark", "light"):
+                parts = parse_code(ocr.read_text(region, psm=11, whitelist=WHITELIST, text=text,
+                                                 target_height=max(300, region.shape[0])))
+                if parts:
+                    votes[format_code(parts)] += 1
             if votes:
                 break
-        if not votes:
-            # Last resort: search the whole lower half of the card.
-            lower = card[int(0.5 * h):, :]
-            parts = parse_code(ocr.read_text(lower, psm=11, target_height=lower.shape[0]))
-            if parts:
-                votes[format_code(parts)] += 1
         return [code for code, _ in votes.most_common()]
 
     def lookup(self, code: str) -> CardInfo | None:
