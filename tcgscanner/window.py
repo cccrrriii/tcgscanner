@@ -304,7 +304,7 @@ class Window(Adw.ApplicationWindow):
 
         self.dpi_row = Adw.ComboRow(
             title="Resolution",
-            subtitle="600 dpi is plenty for online shops",
+            subtitle="600 dpi is plenty for most uses",
             model=Gtk.StringList.new([f"{dpi} dpi" for dpi in RESOLUTIONS]),
         )
         if self.settings.dpi in RESOLUTIONS:

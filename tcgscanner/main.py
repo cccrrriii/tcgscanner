@@ -45,8 +45,10 @@ class Application(Adw.Application):
             issue_url="https://github.com/cccrrriii/tcgscanner/issues",
             debug_info=self._debug_info(),
             debug_info_filename="tcgscanner-debug-info.txt",
-            comments="Scan trading cards, cut them out and name the images after the card.\n\n"
-            "Card data: YGOPRODeck. This app is not affiliated with Konami or Cardmarket.",
+            comments="Scan trading cards: every card is found, cut out, recognised "
+            "and saved as an image named after the card.\n\n"
+            "Card data: Yugipedia (CC BY-SA 4.0) and YGOPRODeck. "
+            "This app is not affiliated with Konami, Yugipedia or YGOPRODeck.",
         )
         about.present(self.get_active_window())
 

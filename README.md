@@ -1,8 +1,9 @@
 # TCG Scanner
 
-Scan trading cards with a flatbed scanner. TCG Scanner finds every card on the scan,
-cuts it out straight, reads its set number and saves it as a PNG named after the
-card, ready to upload to Cardmarket or another marketplace.
+A program to scan trading cards with a flatbed scanner. TCG Scanner finds every card
+on the scan automatically, cuts it out straight, recognises it by its set number and
+saves it as an image named after the card: for your collection, for trading or for
+selling.
 
 ![Screenshot](data/screenshots/main.png)
 
@@ -83,7 +84,7 @@ Tests: `python3 -m pytest`
 - Put the cards **face down** on the glass with a gap of a few millimetres between them.
 - A **dark background** gives the most reliable detection: leave the lid open, or lay a
   sheet of black paper over the cards. A closed white lid works too.
-- 600 dpi is plenty for marketplace pictures; 1200 dpi files get very large.
+- 600 dpi is plenty for most uses; 1200 dpi files get very large.
 - A flatbed scanner lights the card evenly from the front, so foil and holo effects
   look flat. No software can bring the shine back; for foil cards, add a phone photo
   with flash to your listing.
@@ -196,5 +197,5 @@ with a real scanner and real cards. If something looks wrong, please open an iss
 ## License
 
 GPL-3.0-or-later. Card data is provided by Yugipedia (CC BY-SA 4.0) and YGOPRODeck.
-This project is not affiliated with Konami, Yugipedia, YGOPRODeck, Cardmarket or any
-other marketplace. Yu-Gi-Oh! is a trademark of Konami.
+This project is not affiliated with Konami, Yugipedia or YGOPRODeck.
+Yu-Gi-Oh! is a trademark of Konami.
