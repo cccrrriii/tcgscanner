@@ -13,6 +13,14 @@ install_data(
   install_dir: get_option('datadir') / 'icons/hicolor/scalable/apps',
 )
 
+# PNG copies for menus and launchers that do not show SVG icons.
+foreach size : ['48x48', '64x64', '128x128', '256x256', '512x512']
+  install_data(
+    'icons/hicolor' / size / 'apps' / app_id + '.png',
+    install_dir: get_option('datadir') / 'icons/hicolor' / size / 'apps',
+  )
+endforeach
+
 install_data(
   'icons/hicolor/symbolic/apps' / app_id + '-symbolic.svg',
   install_dir: get_option('datadir') / 'icons/hicolor/symbolic/apps',

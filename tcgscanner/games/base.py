@@ -25,12 +25,10 @@ class CardInfo:
     rarities: list[str] = field(default_factory=list)
 
 
-# File name patterns the user can choose from: (id, label).
-FILENAME_FORMATS = [
-    ("code", "Set Number"),
-    ("name", "Set Number + Name"),
-    ("rarity", "Set Number + Name + Rarity"),
-]
+# Parts a file name can be built from: (id, label). The user picks which ones
+# and their order; the default is set number, then name.
+FILENAME_PARTS = [("code", "Set Number"), ("name", "Name"), ("rarity", "Rarity")]
+DEFAULT_FILENAME = ["code", "name"]
 
 
 class CardGame(ABC):
@@ -58,14 +56,11 @@ class CardGame(ABC):
     def lookup(self, code: str) -> CardInfo | None:
         """Find the card in an online database. None if unknown."""
 
-    def filename(self, info: CardInfo, fmt: str = "name") -> str:
-        """File name without extension; `fmt` is an id from FILENAME_FORMATS."""
-        parts = [info.code]
-        if fmt in ("name", "rarity"):
-            parts.append(info.name)
-        if fmt == "rarity" and info.rarity:
-            parts.append(info.rarity)
-        return sanitize_filename("_".join(part for part in parts if part))
+    def filename(self, info: CardInfo, parts=DEFAULT_FILENAME) -> str:
+        """File name without extension, from the FILENAME_PARTS ids in `parts`."""
+        values = {"code": info.code, "name": info.name, "rarity": info.rarity}
+        text = "_".join(values[part] for part in parts if values.get(part))
+        return sanitize_filename(text or info.code)
 
 
 _UNSAFE = re.compile(r"[^\w\-.]+", re.UNICODE)

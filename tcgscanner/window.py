@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 import threading
 from pathlib import Path
 
@@ -15,7 +14,7 @@ import time
 
 from . import APP_NAME, enhance, ocr, pipeline, scanner
 from .games import GAMES
-from .games.base import FILENAME_FORMATS
+from .games.base import FILENAME_PARTS
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
@@ -60,7 +59,7 @@ class CardRow(Adw.PreferencesRow):
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
                        valign=Gtk.Align.CENTER)
         name_label = Gtk.Label(label="File name", xalign=0, css_classes=["caption", "dim-label"])
-        self._auto_name = result.name_as(window.name_format)
+        self._auto_name = result.name_as(window.name_parts)
         self.entry = Gtk.Entry(text=self._auto_name, hexpand=True)
         self.entry.connect("changed", lambda *_: self.set_saved(None))
         suffix = Gtk.Label(label=".png", css_classes=["dim-label"])
@@ -148,7 +147,7 @@ class CardRow(Adw.PreferencesRow):
         self.options.attach(dropdown, 1, 1, 1, 1)
         if len(known) > 1:
             info.append(Gtk.Label(
-                label=f"This number exists as {', '.join(known[:-1])} and {known[-1]}: check the card",
+                label=f"This card exists as {', '.join(known[:-1])} and {known[-1]}: check the card",
                 xalign=0, wrap=True, css_classes=["caption", "warning"]))
 
     def on_rarity_changed(self, dropdown, _pspec):
@@ -163,7 +162,7 @@ class CardRow(Adw.PreferencesRow):
     def apply_name_format(self):
         """Follow the chosen file name format, unless the user typed a name."""
         if self.entry.get_text() == self._auto_name:
-            self._auto_name = self.result.name_as(self.window.name_format)
+            self._auto_name = self.result.name_as(self.window.name_parts)
             self.entry.set_text(self._auto_name)
 
     @property
@@ -334,15 +333,29 @@ class Window(Adw.ApplicationWindow):
         self.folder_row.add_suffix(choose)
         group.add(self.folder_row)
 
-        ids = [fmt for fmt, _ in FILENAME_FORMATS]
-        self.name_row = Adw.ComboRow(
-            title="File Name",
-            use_subtitle=True,  # the long choices fit below the title
-            model=Gtk.StringList.new([label for _, label in FILENAME_FORMATS]),
-        )
-        if self.settings.filename_format in ids:
-            self.name_row.set_selected(ids.index(self.settings.filename_format))
-        self.name_row.connect("notify::selected", self.on_name_format_changed)
+        # File name: one row per part, each with a check box and up / down
+        # buttons. The rows are fixed slots that show the parts in their order.
+        self.name_row = Adw.ExpanderRow(title="File Name")
+        self._name_slots = []
+        self._updating_slots = False
+        count = len(FILENAME_PARTS)
+        for index in range(count):
+            check = Gtk.CheckButton(valign=Gtk.Align.CENTER)
+            check.connect("toggled", self.on_name_part_toggled, index)
+            up = Gtk.Button(icon_name="go-up-symbolic", valign=Gtk.Align.CENTER,
+                            tooltip_text="Move Up", css_classes=["flat"], sensitive=index > 0)
+            up.connect("clicked", self.on_name_part_moved, index, -1)
+            down = Gtk.Button(icon_name="go-down-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text="Move Down", css_classes=["flat"],
+                              sensitive=index < count - 1)
+            down.connect("clicked", self.on_name_part_moved, index, 1)
+            slot = Adw.ActionRow(activatable_widget=check)
+            slot.add_prefix(check)
+            slot.add_suffix(up)
+            slot.add_suffix(down)
+            self.name_row.add_row(slot)
+            self._name_slots.append((slot, check))
+        self._show_name_parts()
         group.add(self.name_row)
 
         self.raw_row = Adw.SwitchRow(
@@ -457,14 +470,40 @@ class Window(Adw.ApplicationWindow):
         self.run_in_thread(work, done)
 
     @property
-    def name_format(self) -> str:
-        return FILENAME_FORMATS[self.name_row.get_selected()][0]
+    def name_parts(self) -> list[str]:
+        """The file name parts the user chose, in their order."""
+        return [part for part, used in self.settings.filename_parts if used]
 
-    def on_name_format_changed(self, *_):
-        self.settings.filename_format = self.name_format
+    def _show_name_parts(self):
+        labels = dict(FILENAME_PARTS)
+        used_count = len(self.name_parts)
+        self._updating_slots = True
+        for (slot, check), (part, used) in zip(self._name_slots, self.settings.filename_parts):
+            slot.set_title(labels[part])
+            check.set_active(used)
+            # At least one part must stay: a file needs a name.
+            check.set_sensitive(not (used and used_count == 1))
+        self._updating_slots = False
+        self.name_row.set_subtitle(" + ".join(labels[p] for p in self.name_parts))
+
+    def _name_parts_changed(self):
         self.settings.save()
+        self._show_name_parts()
         for row in self.rows:
             row.apply_name_format()
+
+    def on_name_part_toggled(self, check: Gtk.CheckButton, index: int):
+        if self._updating_slots:
+            return
+        self.settings.filename_parts[index][1] = check.get_active()
+        self._name_parts_changed()
+
+    def on_name_part_moved(self, _button, index: int, step: int):
+        parts = self.settings.filename_parts
+        other = index + step
+        if 0 <= other < len(parts):
+            parts[index], parts[other] = parts[other], parts[index]
+            self._name_parts_changed()
 
     def on_dpi_changed(self, *_):
         self.settings.dpi = RESOLUTIONS[self.dpi_row.get_selected()]
@@ -486,10 +525,8 @@ class Window(Adw.ApplicationWindow):
             try:
                 recent = pipeline.keep_recent_scan(image, stem)
                 logger.info("Raw scan kept for bug reports: %s", recent)
-                if keep_raw:
-                    folder.mkdir(parents=True, exist_ok=True)
-                    path = pipeline.unique_path(folder, stem)
-                    shutil.copyfile(recent, path)
+                if keep_raw:  # lossless, for the user's own archive
+                    path = pipeline.save_card(image, folder, stem)
                     logger.info("Raw scan saved: %s", path)
             except OSError as err:
                 logger.error("Could not store the raw scan: %s", err)

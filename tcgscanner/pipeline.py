@@ -37,10 +37,10 @@ class CardResult:
             self._enhanced[strength] = enhance(self.image, strength)
         return self._enhanced[strength]
 
-    def name_as(self, fmt: str) -> str:
-        """Suggested file name in the format `fmt` (see FILENAME_FORMATS)."""
+    def name_as(self, parts: list[str]) -> str:
+        """Suggested file name from the given parts (see FILENAME_PARTS)."""
         if self.info and self.game:
-            return self.game.filename(self.info, fmt)
+            return self.game.filename(self.info, parts)
         return self.filename
 
     def rotate(self) -> None:
@@ -133,11 +133,18 @@ def keep_recent_scan(image: np.ndarray, stem: str) -> Path:
     """Store a raw scan in the cache and keep only the newest RECENT_SCANS.
 
     They are there for bug reports: a problem can only be fixed with the scan
-    that caused it.
+    that caused it. JPEG at quality 95 keeps a 600 dpi scan at 5 to 15 MB, small
+    enough to attach to a GitHub issue, and gives the same detection results.
     """
     folder = recent_scans_dir()
-    path = save_card(image, folder, stem)
-    old = sorted(folder.glob("*.png"), key=lambda f: f.stat().st_mtime, reverse=True)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = unique_path(folder, stem, ".jpg")
+    ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 95])
+    if not ok:
+        raise OSError(f"Could not encode {path.name}")
+    path.write_bytes(data.tobytes())
+    old = sorted((f for f in folder.iterdir() if f.suffix in (".jpg", ".png")),
+                 key=lambda f: (f.stat().st_mtime, f.name), reverse=True)
     for stale in old[RECENT_SCANS:]:
         stale.unlink(missing_ok=True)
     return path

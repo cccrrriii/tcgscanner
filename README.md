@@ -1,38 +1,65 @@
 # TCG Scanner
 
-Scan trading cards with a flatbed scanner, cut every card out of the scan and save
-it as a PNG named after the card — ready to upload to an online marketplace.
+Scan trading cards with a flatbed scanner. TCG Scanner finds every card on the scan,
+cuts it out straight, reads its set number and saves it as a PNG named after the
+card, ready to upload to Cardmarket or another marketplace.
 
 ![Screenshot](data/screenshots/main.png)
 
 ## Features
 
-- Detects any number of cards on one scan, also when they lie crooked or sideways,
-  and corrects the perspective to an exact card rectangle.
-- Reads the set code printed on the card (e.g. `LOB-DE001`) with Tesseract OCR and
-  looks the card up online: name, set and rarity.
-- Uses the card name in the card's own language (German cards get German names).
-- Lets you check and edit every file name before saving; click a card for a
-  large, zoomable preview to check the scan quality.
+**Scanning and detection**
 - Works with every scanner supported by [SANE](http://www.sane-project.org/)
-  (tested target: Canon CanoScan LiDE 400), or with image files you already have.
+  (developed with a Canon CanoScan LiDE 400), or with image files you already have.
+- Finds any number of cards on one scan, also crooked, sideways or close together,
+  on a dark or white background.
+- Searches the card edges at full resolution and straightens every card to an exact
+  card rectangle.
+- Resolution: 300, 600 or 1200 dpi.
 
-Supported games: **Yu-Gi-Oh!** (card names in the card's language and rarities from
-[Yugipedia](https://yugipedia.com), with [YGOPRODeck](https://ygoprodeck.com/api-guide/) as fallback).
-Magic: The Gathering and Pokémon are planned (see below).
+**Card recognition**
+- Reads the set number printed on the card (e.g. `AMDE-DE022`) with Tesseract OCR,
+  also on foil and holo frames and on upside-down cards.
+- Looks the card up online: name **in the card's own language** (German, French,
+  Italian, Portuguese, Spanish or English), set and rarity.
+- Knows when one set number was printed in several rarities (e.g. Ultra Rare and
+  Collector's Rare) and lets you pick the right one per card.
 
-## Tips for good scans
+**Images and file names**
+- Optional colour enhancement (Off, Light, Strong) for more contrast, colour and
+  sharpness. Set a default and change it for every card.
+- Build the file name from **Set Number**, **Name** and **Rarity**, in any order,
+  e.g. `AMDE-DE022_Schöne-Purrely-Erinnerung_Collectors-Rare.png`.
+  Every name can still be edited before saving.
+- Click a card for a large preview: zoom with the mouse wheel, drag to move,
+  arrow keys for the next card.
+- Rotate a card by 180° or remove it before saving.
+- Optionally keep every raw scan next to your cards.
 
-- Put the cards **face down** on the glass with a gap of a few millimetres between them.
-- A **dark background** gives the most reliable detection: leave the lid open, or lay a
-  sheet of black paper over the cards.
-- 600 dpi is plenty for marketplace pictures. 1200 dpi files get very large.
-- Holo and foil cards often look dark on flatbed scanners; that is a property of the
-  scanner light, not of the app.
+Supported games: **Yu-Gi-Oh!** Magic: The Gathering and Pokémon are planned
+(see [Adding a card game](#adding-a-card-game)).
 
 ## Install
 
-### Flatpak (local build)
+### Flatpak bundle from GitHub Actions
+
+Every commit builds a Flatpak in GitHub Actions. Open the latest successful run of the
+[Flatpak workflow](https://github.com/cccrrriii/tcgscanner/actions/workflows/flatpak.yml),
+download the artifact **tcgscanner-x86_64** and install it:
+
+```bash
+unzip -o tcgscanner-x86_64.zip
+flatpak install --user tcgscanner.flatpak
+```
+
+A Flathub release is planned.
+
+**Scanner access:** the Flatpak talks to the scanner over USB through SANE. Your
+system must allow your user to access the scanner, which is the case when the
+distribution's SANE package (`sane-backends` / `libsane1`) with its udev rules is
+installed. If the app says "No scanner found", try `scanimage -L` outside the Flatpak.
+
+### Build the Flatpak yourself
 
 ```bash
 flatpak install flathub org.gnome.Sdk//51 org.gnome.Platform//51
@@ -40,18 +67,9 @@ flatpak-builder --user --install --force-clean build-dir io.github.cccrrriii.tcg
 flatpak run io.github.cccrrriii.tcgscanner
 ```
 
-Every push also builds a Flatpak bundle in GitHub Actions (`Flatpak` workflow, artifact
-`tcgscanner-x86_64`). Unzip it and install the bundle with
-`flatpak install --user tcgscanner.flatpak`.
-
-**USB permissions:** the Flatpak talks to the scanner through libusb. Your system must
-allow your user to access the scanner, which is the case when the distribution's SANE
-package (`sane-backends` / `libsane1`) with its udev rules is installed. If the app says
-"No scanner found", check with `scanimage -L` outside the Flatpak first.
-
 ### Run from source
 
-Needs Python 3.11+, GTK 4, libadwaita 1.5+, PyGObject, OpenCV for Python, numpy,
+Needs Python 3.11+, GTK 4, libadwaita 1.5+, PyGObject, OpenCV for Python, NumPy,
 Tesseract (with English data) and optionally python-sane.
 
 ```bash
@@ -60,14 +78,34 @@ python3 -m tcgscanner
 
 Tests: `python3 -m pytest`
 
+## Tips for good scans
+
+- Put the cards **face down** on the glass with a gap of a few millimetres between them.
+- A **dark background** gives the most reliable detection: leave the lid open, or lay a
+  sheet of black paper over the cards. A closed white lid works too.
+- 600 dpi is plenty for marketplace pictures; 1200 dpi files get very large.
+- A flatbed scanner lights the card evenly from the front, so foil and holo effects
+  look flat. No software can bring the shine back; for foil cards, add a phone photo
+  with flash to your listing.
+- When one number exists in several rarities, the card shows a yellow hint: check
+  the card and pick the right rarity.
+
 ## Reporting problems
 
+Bug reports with the **scan that caused the problem** help the most: card detection
+and OCR problems can only be fixed when the scan can be tested.
+
 1. Open the app menu (☰) → **Report a Problem**. This copies the debug info
-   (versions, scanner, the last lines of the log) and opens the issue form.
+   (versions, scanner, last lines of the log) and opens the issue form.
 2. Paste the debug info into the form and describe what happened.
-3. For detection or OCR problems, attach the raw scan. The last 3 scans are
-   always kept: click the ⓘ next to **Save Raw Scans Too** → **Show Recent Scans**
-   (in the Flatpak: `~/.var/app/io.github.cccrrriii.tcgscanner/cache/tcgscanner/recent-scans`).
+3. **Attach the raw scan.** The app always keeps your last 3 scans: click the ⓘ next
+   to **Save Raw Scans Too** → **Show Recent Scans** and drag the newest `.jpg` into the
+   issue form. They are stored as high-quality JPEG (5 to 15 MB at 600 dpi), small
+   enough for GitHub's 25 MB limit. If a card is read wrongly, say which card it is and
+   what the right name, number or rarity is.
+
+Scans of your own cards only show the cards; still, look at the scan before you
+upload it, as everything you attach to an issue is public.
 
 The log file is at
 `~/.var/app/io.github.cccrrriii.tcgscanner/.local/state/tcgscanner/tcgscanner.log`
@@ -78,7 +116,8 @@ The log file is at
 flatpak run --env=TCGSCANNER_DEBUG=1 io.github.cccrrriii.tcgscanner
 ```
 
-To check OCR, card detection and the scanner without the user interface:
+To check OCR, card detection, colour enhancement and the scanner without the user
+interface:
 
 ```bash
 flatpak run --command=python3 io.github.cccrrriii.tcgscanner -m tcgscanner.selftest
@@ -88,34 +127,49 @@ flatpak run --command=python3 io.github.cccrrriii.tcgscanner -m tcgscanner.selft
 
 | Step | Module |
 | --- | --- |
-| Scan via SANE | `tcgscanner/scanner.py` |
-| Find and straighten cards (OpenCV) | `tcgscanner/detect.py` |
+| Scan via SANE (in a short-lived helper process per scan) | `tcgscanner/scanner.py`, `scanworker.py` |
+| Find cards, refine their edges, straighten them (OpenCV) | `tcgscanner/detect.py` |
 | OCR (Tesseract) | `tcgscanner/ocr.py` |
-| Read code, look up card, build file name | `tcgscanner/games/` |
+| Read the set number, look up the card, build the file name | `tcgscanner/games/` |
+| Colour enhancement | `tcgscanner/enhance.py` |
 | Glue between the steps | `tcgscanner/pipeline.py` |
-| User interface (GTK 4, libadwaita) | `tcgscanner/window.py` |
+| User interface (GTK 4, libadwaita) | `tcgscanner/window.py`, `preview.py` |
+
+Card data for Yu-Gi-Oh! comes from [Yugipedia](https://yugipedia.com), which lists every
+printing by its own number with the name in that language and its rarities.
+[YGOPRODeck](https://ygoprodeck.com/api-guide/) is the fallback. Answers are cached in
+`~/.cache/tcgscanner`.
 
 ### Adding a card game
 
 Subclass `CardGame` in `tcgscanner/games/base.py` and register an instance in
 `tcgscanner/games/__init__.py`. A game defines:
 
-- `card_size_mm` — physical size, used for detection (Magic and Pokémon: 63 × 88 mm),
-- `read_codes(card_image)` — read the identifier from the upright card image,
-- `lookup(code)` — return a `CardInfo` from an online database,
-- optionally `filename(info)`.
+- `card_size_mm`: the physical size, used for detection (Magic and Pokémon: 63 × 88 mm),
+- `read_codes(card_image)`: read the identifier from the upright card image,
+- `lookup(code)`: return a `CardInfo` from an online database,
+- `rarities`: the rarities offered when the database does not know them.
 
 Likely data sources: [Scryfall](https://scryfall.com/docs/api) for Magic (set code and
-collector number at the bottom left) and [pokemontcg.io](https://pokemontcg.io/) for Pokémon.
+collector number at the bottom left) and [TCGdex](https://tcgdex.dev/) for Pokémon.
+Pull requests are welcome.
 
 ## Publishing on Flathub
 
-The manifest is written to Flathub's rules (no network during the build, pinned sources,
-AppStream metadata, OARS rating). For the submission the app module's `dir` source is
+The manifest follows Flathub's rules (no network during the build, pinned sources,
+AppStream metadata, OARS rating). For the submission, the app module's `dir` source is
 replaced by a `git` source with a release tag and commit. See
 <https://docs.flathub.org/docs/for-app-authors/submission>.
+
+## AI disclosure
+
+This project is developed with the help of an AI assistant (Anthropic's Claude, via
+Claude Code). The AI wrote most of the code, tests and documentation, based on the
+maintainer's ideas and requirements, real scans and feedback from testing the app
+with a real scanner and real cards. If something looks wrong, please open an issue.
 
 ## License
 
 GPL-3.0-or-later. Card data is provided by Yugipedia (CC BY-SA 4.0) and YGOPRODeck.
-This project is not affiliated with Konami, Yugipedia, YGOPRODeck or any marketplace.
+This project is not affiliated with Konami, Yugipedia, YGOPRODeck, Cardmarket or any
+other marketplace. Yu-Gi-Oh! is a trademark of Konami.

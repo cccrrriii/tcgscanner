@@ -56,8 +56,10 @@ def test_lookup_german_name(monkeypatch):
     assert info.code == "LOB-DE001" and info.language == "de"
     assert info.rarity == "Ultra Rare"
     assert YGO.filename(info) == "LOB-DE001_Blauäugiger-w.-Drache"
-    assert YGO.filename(info, "code") == "LOB-DE001"
-    assert YGO.filename(info, "rarity") == "LOB-DE001_Blauäugiger-w.-Drache_Ultra-Rare"
+    assert YGO.filename(info, ["code"]) == "LOB-DE001"
+    assert YGO.filename(info, ["code", "name", "rarity"]) == "LOB-DE001_Blauäugiger-w.-Drache_Ultra-Rare"
+    assert YGO.filename(info, ["name", "code"]) == "Blauäugiger-w.-Drache_LOB-DE001"
+    assert YGO.filename(info, []) == "LOB-DE001"
 
 
 def test_lookup_falls_back_to_english(monkeypatch):

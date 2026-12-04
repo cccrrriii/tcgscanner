@@ -71,6 +71,15 @@
   </categories>
 
   <releases>
+    <release version="0.5.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Build the file name from set number, name and rarity in any order</li>
+          <li>PNG app icons for menus that do not show SVG icons</li>
+          <li>Recent scans for bug reports are stored as JPEG, small enough to attach to an issue</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-04">
       <description>
         <ul>

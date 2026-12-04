@@ -39,4 +39,5 @@ body:
       label: Scan (optional, but very helpful for detection problems)
       description: |
         The app keeps your last 3 scans: click the ⓘ next to **Save Raw Scans Too**
-        → **Show Recent Scans** and attach the PNG (zip it if it is large).
+        → **Show Recent Scans** and drag the newest .jpg file here. Card detection and
+        OCR problems can only be fixed with the scan that caused them.
