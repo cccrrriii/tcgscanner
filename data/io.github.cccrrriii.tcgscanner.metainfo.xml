@@ -12,20 +12,20 @@
 
   <description>
     <p>
-      TCG Scanner turns a flatbed scanner into a quick photo station for selling
-      trading cards online. Put several cards on the scanner, press Scan, and get one
-      straight, cropped image per card, named after the card.
+      Scan trading cards with a flatbed scanner. Put several cards on the scanner,
+      press Scan, and TCG Scanner automatically finds every card, cuts it out straight,
+      recognises it and saves one image per card, named after the card.
     </p>
     <ul>
       <li>Finds every card on the scan, even when it lies crooked or sideways</li>
       <li>Reads the set code and looks up the card name, set and rarity</li>
       <li>Uses the card name in the language printed on the card</li>
-      <li>Saves each card as a PNG file, ready to upload</li>
+      <li>Saves each card as a PNG file with a name you can build from set number, name and rarity</li>
       <li>Works with scanners supported by SANE, or with image files you already have</li>
     </ul>
     <p>
       Yu-Gi-Oh! is supported, with card data from Yugipedia and YGOPRODeck. More card games are planned.
-      This app is not affiliated with Konami, Yugipedia, YGOPRODeck or any marketplace.
+      This app is not affiliated with Konami, Yugipedia or YGOPRODeck.
     </p>
   </description>
 
@@ -71,6 +71,21 @@
   </categories>
 
   <releases>
+    <release version="0.6.0" date="2026-12-04">
+      <description>
+        <p>First public release.</p>
+        <ul>
+          <li>Scan with any SANE scanner or open image files</li>
+          <li>Finds every card on the scan and cuts it out straight</li>
+          <li>Reads the set number, also on foil and holo cards, and looks up name, set and rarity in the card's language</li>
+          <li>Rarity menu for cards printed in several rarities</li>
+          <li>File names from set number, name and rarity in any order</li>
+          <li>Optional colour enhancement, per card</li>
+          <li>Zoomable preview, problem reports with debug info and recent scans</li>
+          <li>Tells you when a new version is available</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-04">
       <description>
         <ul>

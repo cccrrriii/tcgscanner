@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import APP_NAME, enhance, ocr, pipeline, scanner
+from . import APP_NAME, enhance, ocr, pipeline, scanner, updates
 from .games import GAMES
 from .games.base import FILENAME_PARTS
 from .settings import Settings
@@ -229,6 +229,8 @@ class Window(Adw.ApplicationWindow):
                                   css_classes=["suggested-action"]))
         self.cards_group.set_header_suffix(buttons)
         page.add(self.cards_group)
+        if updates.allowed():
+            page.add(self._build_app_group())
 
         self.toasts = Adw.ToastOverlay(child=page)
         view = Adw.ToolbarView(content=self.toasts)
@@ -239,6 +241,7 @@ class Window(Adw.ApplicationWindow):
         if not ocr.available():
             self.toast("Tesseract is missing: set codes cannot be read.")
         self.refresh_scanners()
+        self.check_for_updates()
 
     # --- construction -------------------------------------------------
 
@@ -249,6 +252,52 @@ class Window(Adw.ApplicationWindow):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
+        self._release_url = updates.RELEASES_PAGE
+        download = Gio.SimpleAction.new("download-update", None)
+        download.connect("activate", lambda *_: Gtk.UriLauncher(uri=self._release_url)
+                         .launch(self, None, None))
+        self.add_action(download)
+
+    def _build_app_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="App")
+        self.updates_row = Adw.SwitchRow(
+            title="Check for Updates",
+            subtitle="Once a day, ask GitHub whether a newer version is available",
+            active=self.settings.check_updates,
+        )
+        self.updates_row.connect("notify::active", self.on_check_updates_changed)
+        group.add(self.updates_row)
+        return group
+
+    def on_check_updates_changed(self, *_):
+        self.settings.check_updates = self.updates_row.get_active()
+        self.settings.save()
+        if self.settings.check_updates:
+            self.check_for_updates(force=True)
+
+    def check_for_updates(self, force: bool = False):
+        """Look for a newer release in the background, at most once a day."""
+        if not (updates.allowed() and self.settings.check_updates):
+            return
+        if not force and time.time() - self.settings.last_update_check < updates.CHECK_INTERVAL:
+            return
+        self.settings.last_update_check = time.time()
+        self.settings.save()
+
+        def work():
+            try:
+                return updates.newer_release()
+            except (OSError, ValueError) as err:  # offline: try again next time
+                logger.info("Update check failed: %s", err)
+                return None
+
+        def done(result, _error):
+            if result:
+                version, self._release_url = result
+                self.toast(f"TCG Scanner {version} is available", "Download",
+                           "win.download-update", timeout=0)
+
+        self.run_in_thread(work, done)
 
     def _raw_scan_info(self) -> Gtk.MenuButton:
         text = Gtk.Label(
@@ -304,7 +353,7 @@ class Window(Adw.ApplicationWindow):
 
         self.dpi_row = Adw.ComboRow(
             title="Resolution",
-            subtitle="600 dpi is plenty for online shops",
+            subtitle="600 dpi is plenty for most uses",
             model=Gtk.StringList.new([f"{dpi} dpi" for dpi in RESOLUTIONS]),
         )
         if self.settings.dpi in RESOLUTIONS:
@@ -374,8 +423,9 @@ class Window(Adw.ApplicationWindow):
     def game(self):
         return list(GAMES.values())[self.game_row.get_selected()]
 
-    def toast(self, text: str, button: str | None = None, action: str | None = None):
-        toast = Adw.Toast(title=GLib.markup_escape_text(text), timeout=5)
+    def toast(self, text: str, button: str | None = None, action: str | None = None,
+              timeout: int = 5):
+        toast = Adw.Toast(title=GLib.markup_escape_text(text), timeout=timeout)
         if button and action:
             toast.set_button_label(button)
             toast.set_action_name(action)

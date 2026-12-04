@@ -1,8 +1,9 @@
 # TCG Scanner
 
-Scan trading cards with a flatbed scanner. TCG Scanner finds every card on the scan,
-cuts it out straight, reads its set number and saves it as a PNG named after the
-card, ready to upload to Cardmarket or another marketplace.
+A program to scan trading cards with a flatbed scanner. TCG Scanner finds every card
+on the scan automatically, cuts it out straight, recognises it by its set number and
+saves it as an image named after the card: for your collection, for trading or for
+selling.
 
 ![Screenshot](data/screenshots/main.png)
 
@@ -35,22 +36,28 @@ card, ready to upload to Cardmarket or another marketplace.
   arrow keys for the next card.
 - Rotate a card by 180° or remove it before saving.
 - Optionally keep every raw scan next to your cards.
+- Tells you when a new version is available (once a day, can be turned off).
 
 Supported games: **Yu-Gi-Oh!** More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
 
 ## Install
 
-### Flatpak bundle from GitHub Actions
+### Flatpak from the releases page
 
-Every commit builds a Flatpak in GitHub Actions. Open the latest successful run of the
-[Flatpak workflow](https://github.com/cccrrriii/tcgscanner/actions/workflows/flatpak.yml),
-download the artifact **tcgscanner-x86_64** and install it:
+Download `tcgscanner-<version>-x86_64.flatpak` (or `-aarch64` for ARM computers) from the
+[latest release](https://github.com/cccrrriii/tcgscanner/releases/latest) and install it:
 
 ```bash
-unzip -o tcgscanner-x86_64.zip
-flatpak install --user tcgscanner.flatpak
+flatpak install --user tcgscanner-*-x86_64.flatpak
+flatpak run io.github.cccrrriii.tcgscanner
 ```
+
+The GNOME runtime is installed from Flathub automatically if it is missing. The app
+tells you when a new version is out; install it the same way. Development builds of
+every commit are in the
+[Flatpak workflow](https://github.com/cccrrriii/tcgscanner/actions/workflows/flatpak.yml)
+(artifact `tcgscanner-x86_64`).
 
 A Flathub release is planned.
 
@@ -78,12 +85,21 @@ python3 -m tcgscanner
 
 Tests: `python3 -m pytest`
 
+### Making a release
+
+1. Set the new version in `tcgscanner/__init__.py` and `meson.build`, and add a
+   `<release>` with notes at the top of `data/io.github.cccrrriii.tcgscanner.metainfo.xml`.
+2. Merge to `main`, then tag and push: `git tag v1.2.3 && git push origin v1.2.3`.
+3. GitHub Actions checks that the versions match the tag, builds and tests the Flatpak
+   and publishes a release with the bundle, its SHA-256 checksum and the notes from the
+   metainfo file.
+
 ## Tips for good scans
 
 - Put the cards **face down** on the glass with a gap of a few millimetres between them.
 - A **dark background** gives the most reliable detection: leave the lid open, or lay a
   sheet of black paper over the cards. A closed white lid works too.
-- 600 dpi is plenty for marketplace pictures; 1200 dpi files get very large.
+- 600 dpi is plenty for most uses; 1200 dpi files get very large.
 - A flatbed scanner lights the card evenly from the front, so foil and holo effects
   look flat. No software can bring the shine back; for foil cards, add a phone photo
   with flash to your listing.
@@ -148,6 +164,18 @@ permission. Only scan cards you own and leave out anything personal.
 
 Writing the support for a game yourself? See [Adding a card game](#adding-a-card-game).
 
+## Privacy
+
+TCG Scanner only goes online to look up cards (Yugipedia, YGOPRODeck: the set number
+is sent) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
+for the latest version. Scans never leave your computer unless you attach them to an
+issue yourself.
+
+## Contributing
+
+Bug reports, scans of other card games and code are all welcome: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## How it works
 
 | Step | Module |
@@ -196,5 +224,5 @@ with a real scanner and real cards. If something looks wrong, please open an iss
 ## License
 
 GPL-3.0-or-later. Card data is provided by Yugipedia (CC BY-SA 4.0) and YGOPRODeck.
-This project is not affiliated with Konami, Yugipedia, YGOPRODeck, Cardmarket or any
-other marketplace. Yu-Gi-Oh! is a trademark of Konami.
+This project is not affiliated with Konami, Yugipedia or YGOPRODeck.
+Yu-Gi-Oh! is a trademark of Konami.
