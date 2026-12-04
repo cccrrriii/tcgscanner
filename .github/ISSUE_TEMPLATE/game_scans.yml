@@ -1,0 +1,70 @@
+name: Scans for a new card game
+description: Help add a card game (Pokémon, Magic, One Piece, Lorcana…) by sharing test scans
+title: "[Scans] <game>: <set or language>"
+labels: [new game, scans]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for helping! The maintainer only owns Yu-Gi-Oh! cards, so support for other
+        games depends on real scans from people who own them.
+
+        **Before you start:** check the [open game issues](https://github.com/cccrrriii/tcgscanner/issues?q=is%3Aissue+is%3Aopen+label%3A%22new+game%22).
+        If your game already has one, add your scans there as a comment instead.
+
+        **How to scan:** put 4 to 9 cards face down on the glass with small gaps, lid open
+        (dark background) or closed, 600 dpi. Mix normal, foil/holo and full-art cards if you
+        have them. Open the scan in TCG Scanner (Yu-Gi-Oh! mode is fine, the cards are still
+        detected), then click the ⓘ next to **Save Raw Scans Too** → **Show Recent Scans** and
+        drag the newest `.jpg` into the field below. Any 600 dpi JPEG or PNG under 25 MB works.
+  - type: dropdown
+    id: game
+    attributes:
+      label: Card game
+      options: ["Pokémon", "Magic: The Gathering", "One Piece", "Disney Lorcana", "Dragon Ball Super", "Digimon", "Flesh and Blood", "Other (write below)"]
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Card language(s)
+      placeholder: e.g. German, English
+    validations:
+      required: true
+  - type: textarea
+    id: scans
+    attributes:
+      label: Scans
+      description: Drag the scan files here (JPEG or PNG, 600 dpi, up to 25 MB each).
+    validations:
+      required: true
+  - type: textarea
+    id: cards
+    attributes:
+      label: Cards on the scan
+      description: |
+        One line per card in reading order (rows top to bottom, left to right), as printed
+        on the card: set or collector number, name, rarity, and whether it is foil.
+        This is the "right answer" the recognition is tested against.
+      placeholder: |
+        SV3-DE 045/197, Glurak-ex, Double Rare, foil
+        SV3-DE 012/197, Bisasam, Common
+    validations:
+      required: true
+  - type: input
+    id: scanner
+    attributes:
+      label: Scanner and resolution
+      placeholder: e.g. Canon CanoScan LiDE 400, 600 dpi
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything else, e.g. where the set number is printed, or the online database you use for this game.
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: Permission
+      options:
+        - label: I scanned these cards myself and agree that the scans may be used to develop and test TCG Scanner, including as small test images in the repository.
+          required: true

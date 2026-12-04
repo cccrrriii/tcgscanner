@@ -36,8 +36,8 @@ card, ready to upload to Cardmarket or another marketplace.
 - Rotate a card by 180° or remove it before saving.
 - Optionally keep every raw scan next to your cards.
 
-Supported games: **Yu-Gi-Oh!** Magic: The Gathering and Pokémon are planned
-(see [Adding a card game](#adding-a-card-game)).
+Supported games: **Yu-Gi-Oh!** More games are planned, and you can help:
+see [Help add more card games](#help-add-more-card-games).
 
 ## Install
 
@@ -122,6 +122,31 @@ interface:
 ```bash
 flatpak run --command=python3 io.github.cccrrriii.tcgscanner -m tcgscanner.selftest
 ```
+
+## Help add more card games
+
+The maintainer only owns Yu-Gi-Oh! cards, so every other game needs scans from people
+who own those cards. Each game has its own issue where scans are collected; the
+recognition is developed and tested with them.
+
+1. Look for your game among the
+   [open game issues](https://github.com/cccrrriii/tcgscanner/issues?q=is%3Aissue+is%3Aopen+label%3A%22new+game%22).
+   If there is none yet, open one with the
+   [**Scans for a new card game**](https://github.com/cccrrriii/tcgscanner/issues/new?template=game_scans.yml)
+   form.
+2. Scan 4 to 9 cards at 600 dpi, face down with small gaps. A mix of normal, foil and
+   full-art cards from different sets helps most, and cards in your own language.
+3. Open the scan in TCG Scanner (any game mode: the cards are found anyway) and take the
+   newest `.jpg` from ⓘ → **Show Recent Scans**, or upload any 600 dpi JPEG or PNG
+   under 25 MB.
+4. **List the cards on the scan** in reading order: number, name and rarity as printed.
+   Without this "right answer" the recognition cannot be checked.
+
+Small crops of these scans (for example the set number area) may be added to the
+repository as test images, as already done for Yu-Gi-Oh!; the issue form asks for your
+permission. Only scan cards you own and leave out anything personal.
+
+Writing the support for a game yourself? See [Adding a card game](#adding-a-card-game).
 
 ## How it works
 
