@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import threading
 from pathlib import Path
 
@@ -45,6 +46,7 @@ class CardRow(Adw.PreferencesRow):
         self.window = window
         self.result = result
         self.saved_path: Path | None = None
+        self.strength = window.enhance_strength
 
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
@@ -69,6 +71,10 @@ class CardRow(Adw.PreferencesRow):
         info.append(name_label)
         info.append(entry_box)
         info.append(self.status)
+        # Per-card options, labels in one column.
+        self.options = Gtk.Grid(column_spacing=8, row_spacing=6, margin_top=2)
+        info.append(self.options)
+        self._add_colour_toggle()
         if result.info and result.game:
             self._add_rarity_menu(info, result)
         box.append(info)
@@ -95,18 +101,51 @@ class CardRow(Adw.PreferencesRow):
 
         return sanitize_filename(self.entry.get_text())
 
+    def _option_label(self, text: str, row: int):
+        self.options.attach(Gtk.Label(label=text, xalign=0, css_classes=["caption", "dim-label"]),
+                            0, row, 1, 1)
+
+    def _add_colour_toggle(self):
+        self._option_label("Colours", 0)
+        toggles = Gtk.Box(css_classes=["linked"], halign=Gtk.Align.START)
+        self.colour_buttons: list[Gtk.ToggleButton] = []
+        group = None
+        for label, strength in enhance.LEVELS:
+            button = Gtk.ToggleButton(label=label, group=group,
+                                      active=strength == self.strength)
+            button.connect("toggled", self.on_colour_toggled, strength)
+            toggles.append(button)
+            self.colour_buttons.append(button)
+            group = group or button
+        self.options.attach(toggles, 1, 0, 1, 1)
+
+    def set_strength(self, strength: float):
+        """Called by the window when the default changes."""
+        for button, (_label, value) in zip(self.colour_buttons, enhance.LEVELS):
+            if value == strength:
+                button.set_active(True)
+
+    def on_colour_toggled(self, button: Gtk.ToggleButton, strength: float):
+        if not button.get_active() or strength == self.strength:
+            return
+        self.strength = strength
+        self.set_saved(None)
+        # Enhancing a 600 dpi card takes a moment: do it off the UI thread.
+        self.window.run_in_thread(lambda: self.result.enhanced(strength),
+                                  lambda *_: self.update_picture())
+
     def _add_rarity_menu(self, info: Gtk.Box, result: pipeline.CardResult):
         known = result.info.rarities or ([result.info.rarity] if result.info.rarity else [])
-        self.rarities = list(dict.fromkeys([*known, *result.game.rarities]))
+        # Only the rarities this number was printed in; all of them if unknown.
+        self.rarities = known or list(result.game.rarities)
         dropdown = Gtk.DropDown.new_from_strings(self.rarities)
         if result.info.rarity in self.rarities:
             dropdown.set_selected(self.rarities.index(result.info.rarity))
         dropdown.connect("notify::selected", self.on_rarity_changed)
-        label = Gtk.Label(label="Rarity", css_classes=["caption", "dim-label"])
-        box = Gtk.Box(spacing=8)
-        box.append(label)
-        box.append(dropdown)
-        info.append(box)
+        dropdown.set_sensitive(len(self.rarities) > 1)
+        dropdown.set_halign(Gtk.Align.START)
+        self._option_label("Rarity", 1)
+        self.options.attach(dropdown, 1, 1, 1, 1)
         if len(known) > 1:
             info.append(Gtk.Label(
                 label=f"This number exists as {', '.join(known[:-1])} and {known[-1]}: check the card",
@@ -130,7 +169,7 @@ class CardRow(Adw.PreferencesRow):
     @property
     def image(self) -> np.ndarray:
         """The card as it will be saved: enhanced if the user chose so."""
-        return self.result.enhanced(self.window.enhance_strength)
+        return self.result.enhanced(self.strength)
 
     def update_picture(self):
         self.picture.set_paintable(to_texture(self.image, THUMB_HEIGHT * 2))
@@ -181,8 +220,11 @@ class Window(Adw.ApplicationWindow):
         page = Adw.PreferencesPage()
         page.add(self._build_settings_group())
         page.add(self._build_save_group())
-        self.cards_group = Adw.PreferencesGroup(title="Cards", description=TIPS)
-        buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+        self.cards_group = Adw.PreferencesGroup(title="Cards")
+        self.placeholder = Adw.ActionRow(title="No cards yet", subtitle=TIPS)
+        self.placeholder.add_prefix(Gtk.Image(icon_name="scanner-symbolic", pixel_size=32))
+        self.cards_group.add(self.placeholder)
+        buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER, margin_start=12)
         buttons.append(Gtk.Button(label="Clear", action_name="win.clear"))
         buttons.append(Gtk.Button(label="Save All", action_name="win.save",
                                   css_classes=["suggested-action"]))
@@ -208,6 +250,29 @@ class Window(Adw.ApplicationWindow):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
+
+    def _raw_scan_info(self) -> Gtk.MenuButton:
+        text = Gtk.Label(
+            label=(f"Raw scans help to fix problems: if a card is not found or read wrongly, "
+                   f"please attach the raw scan to your bug report.\n\n"
+                   f"The last {pipeline.RECENT_SCANS} scans are always kept for this, even "
+                   f"with this switch off. Turn it on to keep every scan next to your cards."),
+            wrap=True, max_width_chars=40, xalign=0,
+        )
+        show = Gtk.Button(label="Show Recent Scans", halign=Gtk.Align.START)
+        show.connect("clicked", self.on_show_recent_scans)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=6,
+                      margin_bottom=6, margin_start=6, margin_end=6)
+        box.append(text)
+        box.append(show)
+        return Gtk.MenuButton(icon_name="help-about-symbolic", valign=Gtk.Align.CENTER,
+                              tooltip_text="Why raw scans?", css_classes=["flat"],
+                              popover=Gtk.Popover(child=box))
+
+    def on_show_recent_scans(self, *_):
+        folder = pipeline.recent_scans_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        Gtk.FileLauncher(file=Gio.File.new_for_path(str(folder))).launch(self, None, None)
 
     def on_keep_raw(self, *_):
         self.settings.keep_raw = self.raw_row.get_active()
@@ -250,7 +315,7 @@ class Window(Adw.ApplicationWindow):
 
         self.enhance_row = Adw.ComboRow(
             title="Enhance Colours",
-            subtitle="More contrast, colour and sharpness in the saved images",
+            subtitle="More contrast, colour and sharpness. Each card can be changed",
             model=Gtk.StringList.new([label for label, _ in enhance.LEVELS]),
         )
         if 0 <= self.settings.enhance < len(enhance.LEVELS):
@@ -272,6 +337,7 @@ class Window(Adw.ApplicationWindow):
         ids = [fmt for fmt, _ in FILENAME_FORMATS]
         self.name_row = Adw.ComboRow(
             title="File Name",
+            use_subtitle=True,  # the long choices fit below the title
             model=Gtk.StringList.new([label for _, label in FILENAME_FORMATS]),
         )
         if self.settings.filename_format in ids:
@@ -285,6 +351,7 @@ class Window(Adw.ApplicationWindow):
             active=self.settings.keep_raw,
         )
         self.raw_row.connect("notify::active", self.on_keep_raw)
+        self.raw_row.add_suffix(self._raw_scan_info())
         group.add(self.raw_row)
         return group
 
@@ -315,6 +382,8 @@ class Window(Adw.ApplicationWindow):
         self.lookup_action("clear").set_enabled(not self.busy and bool(self.rows))
         if hasattr(self, "enhance_row"):
             self.enhance_row.set_sensitive(not self.busy)
+        if hasattr(self, "placeholder"):
+            self.placeholder.set_visible(not self.rows)
 
     def run_in_thread(self, work, done):
         """Run `work()` in a thread, then `done(result, error)` in the main loop."""
@@ -368,6 +437,7 @@ class Window(Adw.ApplicationWindow):
         return enhance.LEVELS[self.enhance_row.get_selected()][1]
 
     def on_enhance_changed(self, *_):
+        """The default for new cards; also applied to the cards on screen."""
         self.settings.enhance = self.enhance_row.get_selected()
         self.settings.save()
         strength, rows = self.enhance_strength, list(self.rows)
@@ -382,8 +452,7 @@ class Window(Adw.ApplicationWindow):
         def done(_result, _error):
             self.set_busy(False)
             for row in rows:
-                row.update_picture()
-                row.set_saved(None)
+                row.set_strength(strength)
 
         self.run_in_thread(work, done)
 
@@ -412,10 +481,18 @@ class Window(Adw.ApplicationWindow):
 
         def work():
             image = scanner.scan(name, dpi)
-            if keep_raw:
-                GLib.idle_add(self.title.set_subtitle, "Saving raw scan…")
-                path = pipeline.save_card(image, folder, time.strftime(f"scan-%Y%m%d-%H%M%S-{dpi}dpi"))
-                logger.info("Raw scan saved: %s", path)
+            GLib.idle_add(self.title.set_subtitle, "Saving raw scan…")
+            stem = time.strftime(f"scan-%Y%m%d-%H%M%S-{dpi}dpi")
+            try:
+                recent = pipeline.keep_recent_scan(image, stem)
+                logger.info("Raw scan kept for bug reports: %s", recent)
+                if keep_raw:
+                    folder.mkdir(parents=True, exist_ok=True)
+                    path = pipeline.unique_path(folder, stem)
+                    shutil.copyfile(recent, path)
+                    logger.info("Raw scan saved: %s", path)
+            except OSError as err:
+                logger.error("Could not store the raw scan: %s", err)
             return [image]
 
         self.set_busy(True, "Scanning…")

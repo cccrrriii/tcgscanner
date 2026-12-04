@@ -84,6 +84,7 @@ def test_prefix_variants():
     assert prefix_variants("LOB")[0] == "LOB"
     assert set(prefix_variants("RAO1")) >= {"RA01", "RAO1"}
     assert "RA01" in prefix_variants("RAOQ1")
+    assert prefix_variants("PAMDE")[0] == "AMDE"
 
 
 def test_lookup_corrects_ocr_confusion(monkeypatch):

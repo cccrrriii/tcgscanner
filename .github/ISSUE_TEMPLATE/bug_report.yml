@@ -38,5 +38,5 @@ body:
     attributes:
       label: Scan (optional, but very helpful for detection problems)
       description: |
-        Turn on menu (☰) → **Save Raw Scans Too**, scan again, and attach the PNG
-        from the `raw` folder next to your saved cards (zip it if it is large).
+        The app keeps your last 3 scans: click the ⓘ next to **Save Raw Scans Too**
+        → **Show Recent Scans** and attach the PNG (zip it if it is large).

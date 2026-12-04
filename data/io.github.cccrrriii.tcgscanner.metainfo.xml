@@ -71,6 +71,16 @@
   </categories>
 
   <releases>
+    <release version="0.4.0" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Card edges are found at full resolution: cut-out cards are no longer slightly crooked</li>
+          <li>Colour enhancement can be set for every card</li>
+          <li>The rarity menu only offers the rarities the card was printed in</li>
+          <li>The last 3 raw scans are kept for bug reports</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.1" date="2026-12-04">
       <description>
         <ul>

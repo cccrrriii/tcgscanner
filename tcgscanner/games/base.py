@@ -27,9 +27,9 @@ class CardInfo:
 
 # File name patterns the user can choose from: (id, label).
 FILENAME_FORMATS = [
-    ("code", "Number"),
-    ("name", "Number + Name"),
-    ("rarity", "Number + Name + Rarity"),
+    ("code", "Set Number"),
+    ("name", "Set Number + Name"),
+    ("rarity", "Set Number + Name + Rarity"),
 ]
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -117,6 +118,28 @@ def unique_path(folder: Path, stem: str, suffix: str = ".png") -> Path:
     while path.exists():
         path = folder / f"{stem}_{counter}{suffix}"
         counter += 1
+    return path
+
+
+RECENT_SCANS = 3
+
+
+def recent_scans_dir() -> Path:
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache")
+    return Path(base) / "tcgscanner" / "recent-scans"
+
+
+def keep_recent_scan(image: np.ndarray, stem: str) -> Path:
+    """Store a raw scan in the cache and keep only the newest RECENT_SCANS.
+
+    They are there for bug reports: a problem can only be fixed with the scan
+    that caused it.
+    """
+    folder = recent_scans_dir()
+    path = save_card(image, folder, stem)
+    old = sorted(folder.glob("*.png"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for stale in old[RECENT_SCANS:]:
+        stale.unlink(missing_ok=True)
     return path
 
 

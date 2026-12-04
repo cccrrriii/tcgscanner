@@ -65,8 +65,9 @@ Tests: `python3 -m pytest`
 1. Open the app menu (☰) → **Report a Problem**. This copies the debug info
    (versions, scanner, the last lines of the log) and opens the issue form.
 2. Paste the debug info into the form and describe what happened.
-3. For detection or OCR problems, turn on menu → **Save Raw Scans Too**, scan
-   again and attach the raw scan from the `raw` folder next to your cards.
+3. For detection or OCR problems, attach the raw scan. The last 3 scans are
+   always kept: click the ⓘ next to **Save Raw Scans Too** → **Show Recent Scans**
+   (in the Flatpak: `~/.var/app/io.github.cccrrriii.tcgscanner/cache/tcgscanner/recent-scans`).
 
 The log file is at
 `~/.var/app/io.github.cccrrriii.tcgscanner/.local/state/tcgscanner/tcgscanner.log`

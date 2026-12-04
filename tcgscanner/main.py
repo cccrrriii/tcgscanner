@@ -10,7 +10,7 @@ gi.require_version("Gtk", "4.0")
 gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, Gtk  # noqa: E402
 
-from . import APP_ID, APP_NAME, VERSION, log  # noqa: E402
+from . import APP_ID, APP_NAME, VERSION, log, pipeline  # noqa: E402
 
 ISSUES_URL = "https://github.com/cccrrriii/tcgscanner/issues/new?template=bug_report.yml"
 
@@ -54,6 +54,7 @@ class Application(Adw.Application):
         from . import scanner
 
         log.facts["SANE"] = scanner.sane_version or "not queried yet"
+        log.facts["Recent raw scans"] = str(pipeline.recent_scans_dir())
         try:
             return log.debug_info()
         except Exception:  # never let the report break the About dialog

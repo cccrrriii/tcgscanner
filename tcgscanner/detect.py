@@ -154,6 +154,100 @@ def warp_card(image: np.ndarray, corners: np.ndarray, aspect: float) -> np.ndarr
     return cv2.warpPerspective(image, matrix, (out_w, out_h), flags=cv2.INTER_CUBIC)
 
 
+def _edge_position(profile: np.ndarray, margin: int) -> float:
+    """Sub-pixel position of the strongest edge in `profile`, preferring the
+    middle of the window (where the coarse detection put the edge)."""
+    x = np.arange(len(profile))
+    weighted = profile * (1.0 - 0.5 * np.abs(x - margin) / margin)
+    i = int(np.argmax(weighted))
+    if 0 < i < len(profile) - 1:  # parabola through the peak
+        a, b, c = weighted[i - 1], weighted[i], weighted[i + 1]
+        denom = a - 2 * b + c
+        if denom < 0:
+            return i + 0.5 * (a - c) / denom
+    return float(i)
+
+
+def _fit_line(positions: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """Robust straight line `across = a * along + b` through edge samples."""
+    if len(positions) < 4:
+        return None
+    pts = np.array(positions, np.float64)
+    for _ in range(2):  # drop samples far off the line (corners, neighbours)
+        a, b = np.polyfit(pts[:, 0], pts[:, 1], 1)
+        error = np.abs(pts[:, 1] - (a * pts[:, 0] + b))
+        keep = error <= max(1.5, 2.5 * np.median(error))
+        if keep.sum() < 4:
+            break
+        pts = pts[keep]
+    a, b = np.polyfit(pts[:, 0], pts[:, 1], 1)
+    return a, b
+
+
+def refine_corners(image: np.ndarray, corners: np.ndarray, aspect: float) -> np.ndarray:
+    """Move the four edges of a coarsely found card onto its real edges.
+
+    The coarse detection works on a downscaled mask, and shadows or the
+    scanner light can shift it by a few pixels, which makes the cut-out card
+    look crooked. Here the card is straightened with a small margin around
+    it, every edge is searched at full resolution along many short sections,
+    and straight lines are fitted through them.
+    """
+    corners = corners.astype(np.float32)
+    tl, tr, br, bl = corners
+    width = (np.linalg.norm(tr - tl) + np.linalg.norm(br - bl)) / 2
+    if width < 60:
+        return corners
+    out_w, out_h = int(round(width)), int(round(width * aspect))
+    m = max(4, int(round(0.03 * width)))
+    dst = np.array([[m, m], [m + out_w - 1, m], [m + out_w - 1, m + out_h - 1],
+                    [m, m + out_h - 1]], np.float32)
+    matrix = cv2.getPerspectiveTransform(corners, dst)
+    big = cv2.warpPerspective(image, matrix, (out_w + 2 * m, out_h + 2 * m),
+                              flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    lab = cv2.GaussianBlur(cv2.cvtColor(big, cv2.COLOR_BGR2LAB).astype(np.float32), (0, 0), 1.0)
+    gx = np.sqrt(sum(cv2.Sobel(lab[:, :, i], cv2.CV_32F, 1, 0, ksize=3) ** 2 for i in range(3)))
+    gy = np.sqrt(sum(cv2.Sobel(lab[:, :, i], cv2.CV_32F, 0, 1, ksize=3) ** 2 for i in range(3)))
+
+    sections = 16
+    lines = {}
+    for side in ("left", "right", "top", "bottom"):
+        vertical = side in ("left", "right")
+        length = out_h if vertical else out_w
+        start = m if side in ("left", "top") else (m + (out_w if vertical else out_h) - 1)
+        lo = start - m
+        samples = []
+        for k in range(sections):
+            # Stay away from the rounded corners.
+            a0 = m + int(length * (0.1 + 0.8 * k / sections))
+            a1 = m + int(length * (0.1 + 0.8 * (k + 1) / sections))
+            if vertical:
+                profile = gx[a0:a1, lo:lo + 2 * m + 1].mean(axis=0)
+            else:
+                profile = gy[lo:lo + 2 * m + 1, a0:a1].mean(axis=1)
+            if profile.max() < 8:  # no visible edge in this section
+                continue
+            samples.append(((a0 + a1) / 2, lo + _edge_position(profile, m)))
+        lines[side] = _fit_line(samples)
+    if any(line is None for line in lines.values()):
+        return corners
+
+    def meet(vertical_line, horizontal_line):
+        # x = a*y + b and y = c*x + d
+        a, b = vertical_line
+        c, d = horizontal_line
+        y = (c * b + d) / (1 - a * c)
+        return a * y + b, y
+
+    refined = np.array([meet(lines["left"], lines["top"]), meet(lines["right"], lines["top"]),
+                        meet(lines["right"], lines["bottom"]), meet(lines["left"], lines["bottom"])],
+                       np.float32)
+    if np.abs(refined - dst).max() > m:  # the search went astray: keep the coarse result
+        return corners
+    inverse = np.linalg.inv(matrix)
+    return cv2.perspectiveTransform(refined[None], inverse)[0].astype(np.float32)
+
+
 def find_cards(
     image: np.ndarray,
     aspect: float,
@@ -187,7 +281,8 @@ def find_cards(
             if not rects and area > 0.03 * total_area:
                 rejected_large += 1
         for (cx, cy), size, angle in rects:
-            box = cv2.boxPoints(((cx, cy), size, angle)) / scale
+            # Pixel centres: small (x + 0.5) / scale - 0.5 is the full-size x.
+            box = (cv2.boxPoints(((cx, cy), size, angle)) + 0.5) / scale - 0.5
             found.append((order_corners(box), (cx / scale, cy / scale)))
 
     if rejected_large:
@@ -206,5 +301,6 @@ def find_cards(
         if np.linalg.norm(tr - tl) > np.linalg.norm(bl - tl):
             # Card lies sideways: rotate the corner order so the card ends up portrait.
             corners = np.array([bl, tl, tr, br], dtype=np.float32)
+        corners = refine_corners(image, corners, aspect)
         result.cards.append(DetectedCard(warp_card(image, corners, aspect), corners))
     return result

@@ -79,6 +79,10 @@ def prefix_variants(prefix: str, limit: int = 8) -> list[str]:
     for char in prefix:
         variants = [v + alt for v in variants for alt in options.get(char, char)][:64]
     valid = [v for v in dict.fromkeys(variants) if 2 <= len(v) <= 4]
+    if not valid and len(prefix) == 5:
+        # Set prefixes have at most 4 characters: OCR added one, usually a bit
+        # of the frame pattern in front of the code.
+        valid = prefix_variants(prefix[1:], limit) + prefix_variants(prefix[:-1], limit)
     return valid[:limit] or [prefix]
 
 

@@ -96,3 +96,19 @@ def test_reads_set_code_on_foil_frame():
     y0, x0 = int(0.69 * 2054) + 20, int(0.45 * 1409) + 150
     card[y0:y0 + crop.shape[0], x0:x0 + crop.shape[1]] = crop
     assert GAMES["yugioh"].read_codes(card)[:1] == ["AMDE-DE022"]
+
+
+def test_refine_corners_finds_the_real_edges():
+    """A coarse box that is a few pixels off (and slightly turned) is pulled
+    onto the card's real edges."""
+    from tcgscanner.detect import refine_corners
+    from tests.synthetic import fake_card
+
+    card = fake_card("LOB-DE001", dpi=300)
+    h, w = card.shape[:2]
+    canvas = np.full((h + 200, w + 200, 3), 240, np.uint8)
+    canvas[100:100 + h, 100:100 + w] = card
+    truth = np.array([[100, 100], [99 + w, 100], [99 + w, 99 + h], [100, 99 + h]], np.float32)
+    coarse = truth + np.array([[-7, -9], [-5, -6], [-3, 4], [-6, 3]], np.float32)
+    refined = refine_corners(canvas, coarse, 86 / 59)
+    assert np.abs(refined - truth).max() < 1.5
