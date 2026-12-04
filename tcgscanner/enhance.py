@@ -23,7 +23,8 @@ def enhance(image: np.ndarray, strength: float = 1.0) -> np.ndarray:
     lightness, a, b = cv2.split(lab)
 
     # Levels: stretch lightness between its 0.5 % and 99.5 % percentiles.
-    low, high = np.percentile(lightness, (0.5, 99.5))
+    # Plain floats: NumPy 2 would turn the float32 channels into float64.
+    low, high = (float(v) for v in np.percentile(lightness, (0.5, 99.5)))
     if high - low > 20:
         stretched = (lightness - low) * (255.0 / (high - low))
         lightness = lightness + strength * (stretched - lightness)
@@ -39,8 +40,8 @@ def enhance(image: np.ndarray, strength: float = 1.0) -> np.ndarray:
     a = 128 + (a - 128) * factor
     b = 128 + (b - 128) * factor
 
-    out = cv2.merge([np.clip(lightness, 0, 255), np.clip(a, 0, 255), np.clip(b, 0, 255)])
-    out = cv2.cvtColor(out.astype(np.uint8), cv2.COLOR_LAB2BGR)
+    channels = [np.clip(c, 0, 255).astype(np.uint8) for c in (lightness, a, b)]
+    out = cv2.cvtColor(cv2.merge(channels), cv2.COLOR_LAB2BGR)
 
     # Unsharp mask, scaled to the resolution (cards are ~700 px wide at 300 dpi).
     sigma = max(0.6, image.shape[1] / 1400)

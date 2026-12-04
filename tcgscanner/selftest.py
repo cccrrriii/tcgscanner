@@ -13,6 +13,7 @@ import numpy as np
 
 from . import VERSION, ocr, scanner
 from .detect import find_cards
+from .enhance import LEVELS, enhance
 from .games import GAMES
 
 
@@ -58,6 +59,13 @@ def main() -> int:
         codes = game.read_codes(cards[0].image)
         print(f"Set code OCR: {codes[:1] or 'nothing read'} (expected LOB-DE001)")
         ok &= bool(codes) and codes[0] == "LOB-DE001"
+        try:
+            for _label, strength in LEVELS:
+                enhance(cards[0].image, strength)
+            print("Colour enhancement: OK")
+        except Exception as err:  # noqa: BLE001 - report every failure
+            print(f"Colour enhancement: FAILED: {err}")
+            ok = False
 
     print("Result:", "OK" if ok else "PROBLEMS FOUND")
     return 0 if ok else 1

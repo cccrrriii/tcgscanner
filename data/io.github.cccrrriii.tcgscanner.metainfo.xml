@@ -71,6 +71,13 @@
   </categories>
 
   <releases>
+    <release version="0.4.1" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Fix: colour enhancement failed with NumPy 2</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-04">
       <description>
         <ul>
