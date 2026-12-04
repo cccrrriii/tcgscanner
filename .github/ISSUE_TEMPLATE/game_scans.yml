@@ -21,7 +21,30 @@ body:
     id: game
     attributes:
       label: Card game
-      options: ["Pokémon", "Magic: The Gathering", "One Piece", "Disney Lorcana", "Dragon Ball Super", "Digimon", "Flesh and Blood", "Other (write below)"]
+      options:
+        - "Pokémon"
+        - "Magic: The Gathering"
+        - "One Piece"
+        - "Riftbound (League of Legends)"
+        - "Disney Lorcana"
+        - "Cyberpunk TCG"
+        - "Dragon Ball Super Card Game"
+        - "Digimon Card Game"
+        - "Gundam Card Game"
+        - "Flesh and Blood"
+        - "Star Wars: Unlimited"
+        - "Sorcery: Contested Realm"
+        - "Cardfight!! Vanguard"
+        - "Final Fantasy TCG"
+        - "Force of Will"
+        - "Weiß Schwarz"
+        - "World of Warcraft TCG"
+        - "Battle Spirits Saga"
+        - "Star Wars: Destiny"
+        - "Dragoborne"
+        - "My Little Pony CCG"
+        - "The Spoils"
+        - "Other (write below)"
     validations:
       required: true
   - type: input
