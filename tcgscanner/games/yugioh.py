@@ -1,12 +1,15 @@
 """Yu-Gi-Oh! TCG support.
 
 Cards are identified by the set code printed below the artwork (for example
-"LOB-DE001"). Names, sets and rarities come from the YGOPRODeck API
-(https://ygoprodeck.com/api-guide/).
+"LOB-DE001"). Names, sets and rarities come from Yugipedia
+(https://yugipedia.com), which lists every printing with its own number,
+name and rarities in each language. The YGOPRODeck API
+(https://ygoprodeck.com/api-guide/) is the fallback.
 """
 
 from __future__ import annotations
 
+import logging
 import re
 from collections import Counter
 
@@ -18,6 +21,11 @@ from . import http
 from .base import CardGame, CardInfo
 
 API = "https://db.ygoprodeck.com/api/v7"
+logger = logging.getLogger(__name__)
+WIKI = "https://yugipedia.com/api.php"
+# Language -> Yugipedia property with the card's name in that language.
+WIKI_NAMES = {"de": "German name", "fr": "French name", "it": "Italian name",
+              "pt": "Portuguese name", "es": "Spanish name"}
 
 # Regions (x0, y0, x1, y1, as fractions of the card) where the set code is printed.
 CODE_REGIONS = [
@@ -37,6 +45,7 @@ LANGUAGES = {
     "FR": "fr", "F": "fr",
     "IT": "it", "I": "it",
     "PT": "pt", "P": "pt",
+    "SP": "es", "S": "es",
 }
 KNOWN_MARKERS = {"", "EN", "E", "DE", "G", "FR", "F", "IT", "I", "PT", "P", "SP", "S",
                  "JP", "JA", "J", "KR", "K", "AE", "A"}
@@ -134,6 +143,78 @@ class YuGiOh(CardGame):
         if not parts:
             return None
         _, marker, number = parts
+        language = LANGUAGES.get(marker, "")
+        wiki_error: OSError | None = None
+        for prefix in prefix_variants(parts[0]):
+            try:
+                info = self._lookup_wiki(format_code((prefix, marker, number)), language)
+            except OSError as err:  # Yugipedia down: YGOPRODeck can still answer
+                wiki_error = err
+                break
+            if info:
+                return info
+        info = self._lookup_ygoprodeck(parts, language)
+        if info and language and info.language == "en" and not wiki_error:
+            # YGOPRODeck lacks many translations; Yugipedia has them by card name.
+            try:
+                name = self._wiki_name(info.english_name, language)
+            except OSError:
+                name = ""
+            if name:
+                info.name, info.language = name, language
+        return info
+
+    def _wiki_ask(self, query: str) -> dict:
+        try:
+            data = http.get_json(WIKI, {"action": "ask", "format": "json", "query": query},
+                                 min_interval=0.5)
+        except http.NotFound:
+            return {}
+        results = data.get("query", {}).get("results") or {}
+        return results if isinstance(results, dict) else {}
+
+    def _lookup_wiki(self, printed: str, language: str) -> CardInfo | None:
+        name_property = WIKI_NAMES.get(language)
+        query = f"[[Card number::{printed}]]|?Set contains|?Rarity|limit=5"
+        if name_property:
+            query += f"|?Set contains.{name_property}=Name"
+        name = english = set_name = ""
+        rarities: list[str] = []
+        for subject, result in self._wiki_ask(query).items():
+            out = result.get("printouts", {})
+            cards = [c.get("fulltext", "") for c in out.get("Set contains", [])]
+            english = english or next((c for c in cards if c), "")
+            name = name or next((n for n in out.get("Name", []) if n), "")
+            rarities += [r.get("fulltext", "") for r in out.get("Rarity", [])]
+            if not set_name:
+                set_name = subject.split("#")[0].removeprefix("Set Card Lists:")
+                set_name = re.sub(r"\s*\((?:TCG|OCG)[^)]*\)$", "", set_name)
+        if not english:
+            return None
+        rarities = list(dict.fromkeys(r for r in rarities if r))
+        logger.debug("Yugipedia: %s -> %s / %s %s", printed, english, name, rarities)
+        return CardInfo(
+            name=name or english,
+            code=printed,
+            set_name=set_name,
+            rarity=rarities[0] if rarities else "",
+            language=language if name else "en",
+            english_name=english,
+            rarities=rarities,
+        )
+
+    def _wiki_name(self, english: str, language: str) -> str:
+        prop = WIKI_NAMES.get(language)
+        if not prop or not english or any(c in english for c in "[]|"):
+            return ""
+        for result in self._wiki_ask(f"[[{english}]]|?{prop}").values():
+            names = result.get("printouts", {}).get(prop, [])
+            if names:
+                return names[0]
+        return ""
+
+    def _lookup_ygoprodeck(self, parts: tuple[str, str, str], language: str) -> CardInfo | None:
+        _, marker, number = parts
         entry = None
         for prefix in prefix_variants(parts[0]):
             for english in (f"{prefix}-EN{number}", f"{prefix}-E{number}", f"{prefix}-{number}"):
@@ -147,7 +228,6 @@ class YuGiOh(CardGame):
         if not entry or "name" not in entry:
             return None
 
-        language = LANGUAGES.get(marker, "")
         name, card = entry["name"], None
         if language:
             try:

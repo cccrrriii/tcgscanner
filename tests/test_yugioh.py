@@ -108,3 +108,51 @@ def test_lookup_lists_every_rarity_of_the_code(monkeypatch):
     info = YGO.lookup("AMDE-DE022")
     assert info.name == "Purrely Pretty Memory"  # no German name in the database
     assert info.rarities == ["Ultra Rare", "Collector's Rare"]
+
+
+def wiki_query(code, prop="German name"):
+    query = f"[[Card number::{code}]]|?Set contains|?Rarity|limit=5"
+    if prop:
+        query += f"|?Set contains.{prop}=Name"
+    return ("api.php", (("action", "ask"), ("format", "json"), ("query", query)))
+
+
+def test_lookup_from_yugipedia(monkeypatch):
+    monkeypatch.setattr(http, "get_json", fake_api({
+        wiki_query("AMDE-DE022"): {"query": {"results": {
+            "Set Card Lists:Amazing Defenders (TCG-DE)# 9c4a": {"printouts": {
+                "Set contains": [{"fulltext": "Purrely Pretty Memory"}],
+                "Rarity": [{"fulltext": "Ultra Rare"}, {"fulltext": "Collector's Rare"}],
+                "Name": ["Schöne Purrely-Erinnerung"],
+            }}}}},
+    }))
+    info = YGO.lookup("AMDE-DE022")
+    assert info.name == "Schöne Purrely-Erinnerung" and info.language == "de"
+    assert info.english_name == "Purrely Pretty Memory"
+    assert info.set_name == "Amazing Defenders"
+    assert info.rarities == ["Ultra Rare", "Collector's Rare"]
+
+
+def test_german_name_from_yugipedia_when_ygoprodeck_has_none(monkeypatch):
+    memory = {"id": 29599813, "name": "Purrely Pretty Memory", "set_name": "Amazing Defenders",
+              "set_code": "AMDE-EN022", "set_rarity": "Ultra Rare"}
+    monkeypatch.setattr(http, "get_json", fake_api({
+        wiki_query("AMDE-DE022"): {"query": {"results": []}},  # number not on the wiki
+        ("cardsetsinfo.php", (("setcode", "AMDE-EN022"),)): memory,
+        ("api.php", (("action", "ask"), ("format", "json"),
+                     ("query", "[[Purrely Pretty Memory]]|?German name"))): {"query": {"results": {
+            "Purrely Pretty Memory": {"printouts": {"German name": ["Schöne Purrely-Erinnerung"]}}}}},
+    }))
+    info = YGO.lookup("AMDE-DE022")
+    assert info.name == "Schöne Purrely-Erinnerung" and info.language == "de"
+    assert info.rarity == "Ultra Rare"
+
+
+def test_lookup_without_yugipedia(monkeypatch):
+    def offline_wiki(url, params, min_interval=0.1):
+        if "yugipedia" in url:
+            raise OSError("network down")
+        return fake_api({("cardsetsinfo.php", (("setcode", "LOB-EN001"),)): BEWD})(url, params)
+    monkeypatch.setattr(http, "get_json", offline_wiki)
+    info = YGO.lookup("LOB-DE001")
+    assert info.english_name == "Blue-Eyes White Dragon"

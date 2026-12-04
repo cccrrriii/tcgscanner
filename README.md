@@ -17,7 +17,8 @@ it as a PNG named after the card — ready to upload to an online marketplace.
 - Works with every scanner supported by [SANE](http://www.sane-project.org/)
   (tested target: Canon CanoScan LiDE 400), or with image files you already have.
 
-Supported games: **Yu-Gi-Oh!** (data from [YGOPRODeck](https://ygoprodeck.com/api-guide/)).
+Supported games: **Yu-Gi-Oh!** (card names in the card's language and rarities from
+[Yugipedia](https://yugipedia.com), with [YGOPRODeck](https://ygoprodeck.com/api-guide/) as fallback).
 Magic: The Gathering and Pokémon are planned (see below).
 
 ## Tips for good scans
@@ -115,5 +116,5 @@ replaced by a `git` source with a release tag and commit. See
 
 ## License
 
-GPL-3.0-or-later. Card data is provided by YGOPRODeck. This project is not affiliated
-with Konami, YGOPRODeck or any marketplace.
+GPL-3.0-or-later. Card data is provided by Yugipedia (CC BY-SA 4.0) and YGOPRODeck.
+This project is not affiliated with Konami, Yugipedia, YGOPRODeck or any marketplace.

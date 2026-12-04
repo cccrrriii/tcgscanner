@@ -24,8 +24,8 @@
       <li>Works with scanners supported by SANE, or with image files you already have</li>
     </ul>
     <p>
-      Yu-Gi-Oh! is supported, with card data from YGOPRODeck. More card games are planned.
-      This app is not affiliated with Konami, YGOPRODeck or any marketplace.
+      Yu-Gi-Oh! is supported, with card data from Yugipedia and YGOPRODeck. More card games are planned.
+      This app is not affiliated with Konami, Yugipedia, YGOPRODeck or any marketplace.
     </p>
   </description>
 
@@ -71,6 +71,14 @@
   </categories>
 
   <releases>
+    <release version="0.3.1" date="2026-12-04">
+      <description>
+        <ul>
+          <li>Card names in the card's language (German, French, Italian, Portuguese, Spanish) from Yugipedia</li>
+          <li>Rarities of the exact printing, e.g. German cards</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-04">
       <description>
         <ul>
