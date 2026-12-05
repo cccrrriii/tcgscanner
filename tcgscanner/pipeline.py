@@ -63,7 +63,7 @@ class CardResult:
             rarity=info.rarity, language=info.language.upper(),
             edition=bool(self.first_edition), quantity=quantity,
             market=self.game.market_url(info) if self.game else "",
-            image=str(image) if image else "",
+            image=str(image) if image else "", card_id=info.card_id,
         )
 
     def rotate(self) -> None:

@@ -268,10 +268,15 @@ class Pokemon(CardGame):
               max_age: float | None = PRICE_AGE) -> Price | None:
         """Cardmarket trend price from TCGdex. Cardmarket lists foil prices
         separately ("holo"); they apply to holo and reverse holo cards."""
-        if not info.card_id:
+        card_id = info.card_id
+        if not card_id:  # e.g. a row typed into the workbook: find the card first
+            self._titles.setdefault(info.code, info.name)
+            found = self.lookup(info.code)
+            card_id = found.card_id if found else ""
+        if not card_id:
             return None
         try:
-            card = http.get_json(f"{API}/en/cards/{info.card_id}", {}, max_age=max_age)
+            card = http.get_json(f"{API}/en/cards/{card_id}", {}, max_age=max_age)
         except http.NotFound:
             return None
         market = (card.get("pricing") or {}).get("cardmarket") or {}

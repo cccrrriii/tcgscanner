@@ -1,0 +1,1009 @@
+"""The "Cards" tab: the collection shown as a binder with 3 × 3 pockets per page.
+
+Hovering a card (or focusing it with the keyboard) lifts it out of its pocket:
+it grows, casts a shadow, tilts towards the pointer and shows its details.
+The lifted card is drawn by a widget on top of the pages (`LiftedCard`), so it
+can overlap the neighbouring pockets.
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+import re
+import threading
+from pathlib import Path
+
+from gi.repository import (
+    Adw,
+    Gdk,
+    GdkPixbuf,
+    Gio,
+    GLib,
+    GObject,
+    Graphene,
+    Gsk,
+    Gtk,
+    Pango,
+)
+
+from . import collection
+from .games import GAMES, CardInfo
+
+logger = logging.getLogger(__name__)
+
+COLUMNS, ROWS = 3, 3
+POCKETS = COLUMNS * ROWS
+THUMB_HEIGHT = 360  # pixels of the textures in the pockets
+LARGE_HEIGHT = 900  # pixels of the lifted card and the details
+LIFT_SCALE = 1.9  # how much a hovered card grows
+TILT_DEGREES = 9.0
+SORTS = [("Number", "number"), ("Price: High to Low", "price-desc"),
+         ("Price: Low to High", "price-asc"), ("Name", "name")]
+ALL_SETS = None  # sidebar entry with every card
+
+CSS = """
+.binder { background-color: #141519; }
+.binder-page { background-color: #1d1f25; border-radius: 14px; padding: 14px;
+               box-shadow: 0 2px 8px alpha(black, 0.5), inset 0 0 0 1px alpha(white, 0.06); }
+.binder-sidebar { background-color: alpha(black, 0.15); }
+.binder .dim-label, .binder-sidebar .dim-label { opacity: 0.7; }
+"""
+
+
+def card_number(code: str) -> tuple[int, str]:
+    """Sort key from the number in a set code: "AMDE-DE018" -> 18, "OBF 094/197" -> 94."""
+    match = re.search(r"(\d+)\s*/", code) or re.search(r"(\d+)\D*$", code)
+    return (int(match.group(1)) if match else 10**6, code)
+
+
+def money(value: float | None) -> str:
+    return "–" if value is None else f"{value:,.2f} €".replace(",", " ").replace(".", ",")
+
+
+def sort_cards(cards: list[collection.Card], how: str) -> list[collection.Card]:
+    if how == "price-desc":
+        return sorted(cards, key=lambda c: (c.price is None, -(c.price or 0), card_number(c.code)))
+    if how == "price-asc":
+        return sorted(cards, key=lambda c: (c.price is None, c.price or 0, card_number(c.code)))
+    if how == "name":
+        return sorted(cards, key=lambda c: (c.name.lower(), card_number(c.code)))
+    return sorted(cards, key=lambda c: (c.set.lower(), card_number(c.code)))
+
+
+def summary(cards: list[collection.Card]) -> str:
+    copies = sum(card.quantity for card in cards)
+    values = [card.value for card in cards if card.value is not None]
+    text = f"{copies} card{'s' if copies != 1 else ''}"
+    return text + (f" · {money(sum(values))}" if values else "")
+
+
+class Textures:
+    """Card images scaled down for display, loaded in a thread and cached."""
+
+    def __init__(self):
+        self._cache: dict[tuple[str, int], Gdk.Texture | None] = {}
+        self._waiting: dict[tuple[str, int], list] = {}
+        self._lock = threading.Lock()
+
+    def get(self, path: str, height: int, ready) -> Gdk.Texture | None:
+        """The texture if loaded; otherwise None, and `ready(texture)` is called
+        in the main loop once it is (with None if the image is missing)."""
+        key = (path, height)
+        if key in self._cache:
+            return self._cache[key]
+        with self._lock:
+            if key in self._waiting:
+                self._waiting[key].append(ready)
+                return None
+            self._waiting[key] = [ready]
+        threading.Thread(target=self._load, args=(key,), daemon=True).start()
+        return None
+
+    def _load(self, key):
+        path, height = key
+        try:
+            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, -1, height, True)
+        except GLib.Error as err:
+            logger.info("Cannot show %s: %s", path, err.message)
+            pixbuf = None
+        GLib.idle_add(self._loaded, key, pixbuf)
+
+    def _loaded(self, key, pixbuf):
+        texture = Gdk.Texture.new_for_pixbuf(pixbuf) if pixbuf else None
+        self._cache[key] = texture
+        with self._lock:
+            callbacks = self._waiting.pop(key, [])
+        for ready in callbacks:
+            ready(texture)
+        return False
+
+
+# PyGObject: `_rect(...)` returns a pointer into the temporary
+# object, which can be freed right away. These helpers keep the object.
+
+def _rect(x: float, y: float, width: float, height: float) -> Graphene.Rect:
+    rect = Graphene.Rect()
+    rect.init(x, y, width, height)
+    return rect
+
+
+def _point(x: float, y: float) -> Graphene.Point:
+    point = Graphene.Point()
+    point.init(x, y)
+    return point
+
+
+def _vec3(x: float, y: float, z: float) -> Graphene.Vec3:
+    vec = Graphene.Vec3()
+    vec.init(x, y, z)
+    return vec
+
+
+def _rounded(rect: Graphene.Rect, radius: float) -> Gsk.RoundedRect:
+    rounded = Gsk.RoundedRect()
+    rounded.init_from_rect(rect, radius)
+    return rounded
+
+
+def _rgba(text: str) -> Gdk.RGBA:
+    color = Gdk.RGBA()
+    color.parse(text)
+    return color
+
+
+def _card_rect(width: float, height: float, aspect: float, margin: float) -> Graphene.Rect:
+    """The largest card rectangle with `aspect` (height / width) in the area."""
+    w, h = width - 2 * margin, height - 2 * margin
+    if h / w > aspect:
+        h = w * aspect
+    else:
+        w = h / aspect
+    return _rect((width - w) / 2, (height - h) / 2, w, h)
+
+
+class Pocket(Gtk.Widget):
+    """One pocket of a binder page, holding a card (or empty)."""
+
+    __gtype_name__ = "TcgBinderPocket"
+
+    def __init__(self, view: BinderView, card: collection.Card | None):
+        super().__init__(focusable=card is not None, can_focus=card is not None)
+        self.view = view
+        self.card = card
+        self.texture: Gdk.Texture | None = None
+        self.lifted = False
+        if card:
+            self.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+            if card.image:
+                self.texture = view.textures.get(card.image, THUMB_HEIGHT, self._loaded)
+            motion = Gtk.EventControllerMotion()
+            motion.connect("enter", lambda _c, x, y: view.lift(self, x, y))
+            motion.connect("motion", lambda _c, x, y: view.tilt(self, x, y))
+            motion.connect("leave", lambda *_: view.drop(self))
+            self.add_controller(motion)
+            click = Gtk.GestureClick()
+            click.connect("released", lambda *_: view.show_details(self.card))
+            self.add_controller(click)
+            focus = Gtk.EventControllerFocus()
+            focus.connect("enter", self._on_focus)
+            focus.connect("leave", lambda *_: view.drop(self))
+            self.add_controller(focus)
+            keys = Gtk.EventControllerKey()
+            keys.connect("key-pressed", self._on_key)
+            self.add_controller(keys)
+            self.update_property([Gtk.AccessibleProperty.LABEL],
+                                 [f"{card.name}, {card.code}, {card.quantity}×"])
+
+    def _on_focus(self, *_):
+        # Only for keyboard focus: a click also focuses the pocket.
+        root = self.get_root()
+        if root and root.get_focus_visible():
+            self.view.lift(self, None, None)
+
+    def _on_key(self, _controller, keyval, _code, _state):
+        if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter, Gdk.KEY_space):
+            self.view.show_details(self.card)
+            return True
+        return False
+
+    def _loaded(self, texture):
+        self.texture = texture
+        self.queue_draw()
+
+    def do_measure(self, orientation, _for_size):
+        if orientation == Gtk.Orientation.HORIZONTAL:
+            return 50, 140, -1, -1
+        return 70, 196, -1, -1
+
+    def do_snapshot(self, snapshot):
+        width, height = self.get_width(), self.get_height()
+        if width <= 0 or height <= 0:
+            return
+        pocket = _rect(1, 1, width - 2, height - 2)
+        radius = min(width, height) * 0.05
+        snapshot.push_rounded_clip(_rounded(pocket, radius))
+        snapshot.append_color(_rgba("rgba(255,255,255,0.035)"), pocket)
+        snapshot.pop()
+        snapshot.append_border(_rounded(pocket, radius), [1] * 4,
+                               [_rgba("rgba(255,255,255,0.08)")] * 4)
+        if not self.card:
+            return
+        rect = _card_rect(width, height, self.view.aspect, max(3, width * 0.05))
+        if self.texture:
+            # The lifted copy is drawn on top; the pocket keeps a faint shadow of it.
+            if self.lifted:
+                snapshot.push_opacity(0.25)
+            snapshot.push_rounded_clip(_rounded(rect, rect.get_width() * 0.045))
+            if hasattr(snapshot, "append_scaled_texture"):
+                snapshot.append_scaled_texture(self.texture, Gsk.ScalingFilter.TRILINEAR, rect)
+            else:
+                snapshot.append_texture(self.texture, rect)
+            snapshot.pop()
+            if self.lifted:
+                snapshot.pop()
+        else:
+            self._draw_placeholder(snapshot, rect)
+        if self.card.quantity > 1:
+            self._draw_badge(snapshot, rect)
+        if self.has_focus() and not self.lifted:
+            snapshot.append_border(_rounded(rect, 6), [2] * 4,
+                                   [_rgba("rgba(120,174,237,0.9)")] * 4)
+
+    def _draw_placeholder(self, snapshot, rect):
+        snapshot.push_rounded_clip(_rounded(rect, rect.get_width() * 0.045))
+        snapshot.append_color(_rgba("rgba(255,255,255,0.07)"), rect)
+        snapshot.pop()
+        layout = self.create_pango_layout(f"{self.card.name}\n{self.card.code}")
+        layout.set_width(int((rect.get_width() - 12) * Pango.SCALE))
+        layout.set_alignment(Pango.Alignment.CENTER)
+        layout.set_wrap(Pango.WrapMode.WORD_CHAR)
+        _, logical = layout.get_pixel_extents()
+        snapshot.save()
+        snapshot.translate(_point(
+            rect.get_x() + 6, rect.get_y() + (rect.get_height() - logical.height) / 2))
+        snapshot.append_layout(layout, _rgba("rgba(255,255,255,0.7)"))
+        snapshot.restore()
+
+    def _draw_badge(self, snapshot, rect):
+        layout = self.create_pango_layout(f"×{self.card.quantity}")
+        layout.set_font_description(Pango.FontDescription.from_string("Sans Bold 9"))
+        _, logical = layout.get_pixel_extents()
+        w, h = logical.width + 12, logical.height + 4
+        x = rect.get_x() + rect.get_width() - w - 4
+        y = rect.get_y() + 4
+        badge = _rect(x, y, w, h)
+        snapshot.push_rounded_clip(_rounded(badge, h / 2))
+        snapshot.append_color(_rgba("rgba(20,20,24,0.85)"), badge)
+        snapshot.pop()
+        snapshot.save()
+        snapshot.translate(_point(x + 6, y + 2))
+        snapshot.append_layout(layout, _rgba("white"))
+        snapshot.restore()
+
+
+class LiftedCard(Gtk.Widget):
+    """The hovered card, drawn enlarged above the binder pages."""
+
+    __gtype_name__ = "TcgLiftedCard"
+
+    def __init__(self, view: BinderView):
+        super().__init__(can_target=False, can_focus=False, hexpand=True, vexpand=True)
+        self.view = view
+        self.pocket: Pocket | None = None
+        self.texture: Gdk.Texture | None = None
+        self.progress = 0.0
+        self.tilt = (0.0, 0.0)
+        target = Adw.CallbackAnimationTarget.new(self._animate)
+        self.animation = Adw.TimedAnimation.new(self, 0.0, 1.0, 170, target)
+        self.animation.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+        self.animation.connect("done", self._done)
+
+    def lift(self, pocket: Pocket):
+        if self.pocket and self.pocket is not pocket:
+            self.pocket.lifted = False
+            self.pocket.queue_draw()
+            self.progress = 0.0
+        self.pocket = pocket
+        pocket.lifted = True
+        pocket.queue_draw()
+        self.tilt = (0.0, 0.0)
+        card = pocket.card
+        self.texture = pocket.texture
+        if card.image:
+            large = self.view.textures.get(card.image, LARGE_HEIGHT, self._large_loaded(pocket))
+            self.texture = large or self.texture
+        self._run(self.progress, 1.0)
+
+    def _large_loaded(self, pocket):
+        def ready(texture):
+            if self.pocket is pocket and texture:
+                self.texture = texture
+                self.queue_draw()
+        return ready
+
+    def drop(self, pocket: Pocket | None = None):
+        if pocket is not None and pocket is not self.pocket:
+            return
+        if self.pocket:
+            self._run(self.progress, 0.0)
+
+    def clear(self):
+        self.animation.skip()
+        if self.pocket:
+            self.pocket.lifted = False
+        self.pocket, self.progress = None, 0.0
+        self.queue_draw()
+
+    def set_tilt(self, x: float, y: float):
+        self.tilt = (max(-1.0, min(1.0, x)), max(-1.0, min(1.0, y)))
+        self.queue_draw()
+
+    def _run(self, start: float, end: float):
+        self.animation.pause()
+        self.animation.set_value_from(start)
+        self.animation.set_value_to(end)
+        self.animation.play()
+
+    def _animate(self, value):
+        self.progress = value
+        self.queue_draw()
+
+    def _done(self, _animation):
+        if self.progress <= 0.001 and self.pocket:
+            self.pocket.lifted = False
+            self.pocket.queue_draw()
+            self.pocket = None
+
+    def do_snapshot(self, snapshot):
+        pocket, t = self.pocket, self.progress
+        if not pocket or t <= 0 or not pocket.get_mapped():
+            return
+        ok, bounds = pocket.compute_bounds(self)
+        if not ok:
+            return
+        aspect = self.view.aspect
+        rect = _card_rect(bounds.get_width(), bounds.get_height(), aspect,
+                          max(3, bounds.get_width() * 0.05))
+        w0, h0 = rect.get_width(), rect.get_height()
+        start_x = bounds.get_x() + rect.get_x() + w0 / 2
+        start_y = bounds.get_y() + rect.get_y() + h0 / 2
+        info = self._info_layout(pocket.card)
+        _, info_size = info.get_pixel_extents()
+        info_h = info_size.height + 16
+        # Grow as much as fits in the view, then keep the card inside it.
+        width, height = self.get_width(), self.get_height()
+        scale = min(LIFT_SCALE, (height - 24 - info_h) / h0, (width - 24) / w0)
+        scale = max(1.0, scale)
+        w1, h1 = w0 * scale, h0 * scale
+        end_x = min(max(start_x, w1 / 2 + 12), width - w1 / 2 - 12)
+        end_y = min(max(start_y, h1 / 2 + 12), height - h1 / 2 - 12 - info_h)
+        s = 1 + (scale - 1) * t
+        cx, cy = start_x + (end_x - start_x) * t, start_y + (end_y - start_y) * t
+        w, h = w0 * s, h0 * s
+        card_rect = _rect(-w / 2, -h / 2, w, h)
+        radius = w * 0.045
+
+        snapshot.save()
+        snapshot.translate(_point(cx, cy))
+        shadow = _rounded(card_rect, radius)
+        snapshot.append_outset_shadow(shadow, _rgba(f"rgba(0,0,0,{0.55 * t:.3f})"),
+                                      0, 10 * t, 2 * t, 28 * t)
+        snapshot.save()
+        snapshot.perspective(1200)
+        tx, ty = self.tilt
+        snapshot.rotate_3d(-ty * TILT_DEGREES * t, _vec3(1, 0, 0))
+        snapshot.rotate_3d(tx * TILT_DEGREES * t, _vec3(0, 1, 0))
+        snapshot.push_rounded_clip(_rounded(card_rect, radius))
+        if self.texture:
+            if hasattr(snapshot, "append_scaled_texture"):
+                snapshot.append_scaled_texture(self.texture, Gsk.ScalingFilter.TRILINEAR,
+                                               card_rect)
+            else:
+                snapshot.append_texture(self.texture, card_rect)
+            # A soft highlight that moves with the tilt, like light on a sleeve.
+            highlight = _rect(-w / 2, -h / 2, w, h)
+            start = _point(-w / 2 * (1 + tx), -h / 2 * (1 + ty))
+            end = _point(w / 2, h / 2)
+            stops = [Gsk.ColorStop(), Gsk.ColorStop()]
+            stops[0].offset, stops[0].color = 0.0, _rgba(f"rgba(255,255,255,{0.12 * t:.3f})")
+            stops[1].offset, stops[1].color = 0.6, _rgba("rgba(255,255,255,0)")
+            snapshot.append_linear_gradient(highlight, start, end, stops)
+        else:
+            snapshot.append_color(_rgba("#2a2d35"), card_rect)
+        snapshot.pop()
+        snapshot.restore()
+
+        # Details below the card.
+        if t > 0.6:
+            alpha = (t - 0.6) / 0.4
+            box_w = max(info_size.width + 24, min(w, 260))
+            box = _rect(-box_w / 2, h / 2 + 8, box_w, info_size.height + 12)
+            snapshot.push_opacity(alpha)
+            snapshot.push_rounded_clip(_rounded(box, 8))
+            snapshot.append_color(_rgba("rgba(20,21,26,0.92)"), box)
+            snapshot.pop()
+            snapshot.translate(_point(-info_size.width / 2, h / 2 + 14))
+            snapshot.append_layout(info, _rgba("white"))
+            snapshot.pop()
+        snapshot.restore()
+
+    def _info_layout(self, card: collection.Card) -> Pango.Layout:
+        facts = [card.code]
+        if card.rarity:
+            facts.append(card.rarity)
+        if card.edition:
+            facts.append("1st Edition")
+        second = " · ".join(facts)
+        third = f"{card.quantity}× · {money(card.price)}"
+        if card.price is not None and card.quantity > 1:
+            third += f" each · {money(card.value)}"
+        layout = self.create_pango_layout("")
+        layout.set_markup(f"<b>{GLib.markup_escape_text(card.name)}</b>\n"
+                          f"<small>{GLib.markup_escape_text(second)}\n"
+                          f"{GLib.markup_escape_text(third)}</small>", -1)
+        layout.set_alignment(Pango.Alignment.CENTER)
+        return layout
+
+
+class BinderView(Gtk.Box):
+    """Sidebar with the sets of the chosen game, and the binder pages."""
+
+    __gtype_name__ = "TcgBinderView"
+
+    spread = GObject.Property(type=bool, default=False)  # two pages side by side
+    narrow = GObject.Property(type=bool, default=False)  # no room for the sidebar
+
+    def __init__(self, window):
+        super().__init__(css_classes=["binder"])
+        self.window = window
+        self.textures = Textures()
+        self.cards: list[collection.Card] = []
+        self.game = next(iter(GAMES.values()))
+        self.current_set = ALL_SETS
+        self.page = 0  # first page shown
+        self.loaded_from: tuple | None = None  # (path, mtime) of the cards shown
+        self._loading = False
+        self._reload_again = False
+
+        self.append(self._build_sidebar())
+        self.append(self._build_content())
+        self.connect("notify::spread", lambda *_: self._render())
+        self.connect("notify::narrow", self._on_narrow)
+
+        keys = Gtk.EventControllerKey()
+        keys.connect("key-pressed", self._on_key)
+        self.add_controller(keys)
+
+    # --- construction ---------------------------------------------------
+
+    def _build_sidebar(self) -> Gtk.Widget:
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, width_request=250,
+                      css_classes=["binder-sidebar"])
+        names = [game.display_name for game in GAMES.values()]
+        self.game_dropdown = Gtk.DropDown.new_from_strings(names)
+        self.game_dropdown.set_margin_top(12)
+        self.game_dropdown.set_margin_start(12)
+        self.game_dropdown.set_margin_end(12)
+        self.game_dropdown.connect("notify::selected", self._on_game_changed)
+        box.append(self.game_dropdown)
+        self.search = Gtk.SearchEntry(placeholder_text="Search Cards", margin_start=12,
+                                      margin_end=12)
+        self.search.connect("search-changed", lambda *_: self._show_cards(reset=True))
+        box.append(self.search)
+        self.set_list = Gtk.ListBox(css_classes=["navigation-sidebar"],
+                                    selection_mode=Gtk.SelectionMode.SINGLE)
+        self.set_list.connect("row-selected", self._on_set_selected)
+        box.append(Gtk.ScrolledWindow(child=self.set_list, vexpand=True,
+                                      hscrollbar_policy=Gtk.PolicyType.NEVER))
+        self.total_label = Gtk.Label(xalign=0, margin_start=16, margin_bottom=12,
+                                     css_classes=["dim-label", "caption"])
+        box.append(self.total_label)
+        self.sidebar = box
+        return box
+
+    def _build_content(self) -> Gtk.Widget:
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
+        bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6, margin_start=16, margin_end=16)
+        titles = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True,
+                         valign=Gtk.Align.CENTER)
+        self.set_dropdown = Gtk.DropDown(visible=False, halign=Gtk.Align.START)
+        self.set_dropdown.connect("notify::selected", self._on_set_dropdown)
+        self.heading = Gtk.Label(xalign=0, ellipsize=Pango.EllipsizeMode.END,
+                                 css_classes=["title-3"])
+        self.subheading = Gtk.Label(xalign=0, css_classes=["dim-label", "caption"])
+        titles.append(self.set_dropdown)
+        titles.append(self.heading)
+        titles.append(self.subheading)
+        bar.append(titles)
+        self.sort_dropdown = Gtk.DropDown.new_from_strings([label for label, _ in SORTS])
+        self.sort_dropdown.set_valign(Gtk.Align.CENTER)
+        self.sort_dropdown.set_tooltip_text("Sort")
+        self.sort_dropdown.connect("notify::selected", lambda *_: self._show_cards(reset=True))
+        bar.append(self.sort_dropdown)
+        self.prices_button = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER,
+                                        tooltip_text="Update Prices")
+        self.prices_button.connect("clicked", lambda *_: self.update_prices())
+        bar.append(self.prices_button)
+        content.append(bar)
+
+        self.pages_box = Gtk.Box(spacing=28, homogeneous=True, hexpand=True, vexpand=True,
+                                 margin_start=20, margin_end=20, margin_top=8, margin_bottom=8)
+        self.lifted = LiftedCard(self)
+        overlay = Gtk.Overlay(child=self.pages_box, vexpand=True)
+        overlay.add_overlay(self.lifted)
+        overlay.set_clip_overlay(self.lifted, False)
+        scroll = Gtk.EventControllerScroll(flags=Gtk.EventControllerScrollFlags.VERTICAL
+                                           | Gtk.EventControllerScrollFlags.DISCRETE)
+        scroll.connect("scroll", self._on_scroll)
+        overlay.add_controller(scroll)
+
+        self.empty = Adw.StatusPage(icon_name="view-grid-symbolic", vexpand=True,
+                                    title="No Cards Yet",
+                                    description="Scan cards and save them with "
+                                                "“Add to Collection” turned on.")
+        self.stack = Gtk.Stack(vexpand=True)
+        self.stack.add_named(overlay, "binder")
+        self.stack.add_named(self.empty, "empty")
+        content.append(self.stack)
+
+        nav = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER, margin_bottom=12)
+        self.previous = Gtk.Button(icon_name="go-previous-symbolic", tooltip_text="Previous Page",
+                                   css_classes=["circular", "flat"])
+        self.previous.connect("clicked", lambda *_: self.turn(-1))
+        self.next = Gtk.Button(icon_name="go-next-symbolic", tooltip_text="Next Page",
+                               css_classes=["circular", "flat"])
+        self.next.connect("clicked", lambda *_: self.turn(1))
+        self.page_label = Gtk.Label(css_classes=["dim-label", "numeric"], width_chars=16)
+        nav.append(self.previous)
+        nav.append(self.page_label)
+        nav.append(self.next)
+        content.append(nav)
+        self.nav = nav
+        return content
+
+    # --- data -------------------------------------------------------------
+
+    @property
+    def aspect(self) -> float:
+        return self.game.aspect
+
+    @property
+    def path(self) -> Path:
+        return collection.path_for(self.window.settings.folder, self.game.id)
+
+    def reload(self, force: bool = False):
+        """Read the collection again if the workbook changed (in a thread)."""
+        path = self.path
+        try:
+            stamp = (path, path.stat().st_mtime)
+        except OSError:
+            stamp = (path, None)
+        if self._loading:
+            self._reload_again = self._reload_again or force
+            return
+        if stamp == self.loaded_from and not force:
+            return
+        self._loading = True
+
+        def work():
+            return collection.load(path)
+
+        def done(cards, error):
+            self._loading = False
+            if error:
+                self.window.toast(f"Could not read {path.name}: {error}")
+                cards = []
+            self.loaded_from = stamp
+            self.set_cards(cards or [])
+            if self._reload_again:
+                self._reload_again = False
+                self.reload(force=True)
+
+        self.window.run_in_thread(work, done)
+
+    def set_cards(self, cards: list[collection.Card]):
+        self.cards = cards
+        self._fill_sets()
+        self._show_cards(reset=False)
+
+    def _sets(self) -> list[str]:
+        return sorted({card.set for card in self.cards if card.set}, key=str.lower)
+
+    def _fill_sets(self):
+        selected = self.current_set
+        self._filling = True
+        while row := self.set_list.get_row_at_index(0):
+            self.set_list.remove(row)
+        entries = [(ALL_SETS, "All Cards", self.cards)]
+        entries += [(name, name, [c for c in self.cards if c.set == name]) for name in self._sets()]
+        for key, title, cards in entries:
+            row = Gtk.ListBoxRow()
+            row.set_key = key
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=6,
+                          margin_bottom=6, margin_start=6, margin_end=6)
+            box.append(Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END))
+            box.append(Gtk.Label(label=summary(cards), xalign=0,
+                                 css_classes=["dim-label", "caption"]))
+            row.set_child(box)
+            self.set_list.append(row)
+            if key == selected:
+                self.set_list.select_row(row)
+        if not self.set_list.get_selected_row():
+            self.current_set = ALL_SETS
+            self.set_list.select_row(self.set_list.get_row_at_index(0))
+        self.set_dropdown.set_model(Gtk.StringList.new([title for _k, title, _c in entries]))
+        keys = [key for key, _t, _c in entries]
+        self.set_dropdown.set_selected(keys.index(self.current_set))
+        self._set_keys = keys
+        self.total_label.set_label(f"{self.game.display_name}: {summary(self.cards)}")
+        self._filling = False
+
+    def visible_cards(self) -> list[collection.Card]:
+        cards = self.cards
+        query = self.search.get_text().strip().lower()
+        if query:
+            cards = [c for c in cards
+                     if query in f"{c.name} {c.english} {c.code} {c.set}".lower()]
+        elif self.current_set is not ALL_SETS:
+            cards = [c for c in cards if c.set == self.current_set]
+        return sort_cards(cards, SORTS[self.sort_dropdown.get_selected()][1])
+
+    # --- showing ------------------------------------------------------------
+
+    @property
+    def pages_per_view(self) -> int:
+        return 2 if self.spread else 1
+
+    def _show_cards(self, reset: bool):
+        if reset:
+            self.page = 0
+        self._render()
+
+    def _render(self):
+        self.lifted.clear()
+        cards = self.visible_cards()
+        query = self.search.get_text().strip()
+        if query:
+            self.heading.set_label(f"Search: {query}")
+        else:
+            self.heading.set_label("All Cards" if self.current_set is ALL_SETS
+                                   else self.current_set)
+        self.subheading.set_label(summary(cards) if cards else "")
+        self.stack.set_visible_child_name("binder" if self.cards else "empty")
+        self.nav.set_visible(bool(self.cards))
+        pages = max(1, math.ceil(len(cards) / POCKETS))
+        per_view = self.pages_per_view
+        self.page = max(0, min(self.page - self.page % per_view, pages - 1))
+        while child := self.pages_box.get_first_child():
+            self.pages_box.remove(child)
+        for index in range(self.page, self.page + per_view):
+            self.pages_box.append(self._page(cards[index * POCKETS:(index + 1) * POCKETS]))
+        last = min(self.page + per_view, pages)
+        self.page_label.set_label(f"Page {self.page + 1} of {pages}" if last == self.page + 1
+                                  else f"Pages {self.page + 1}–{last} of {pages}")
+        self.previous.set_sensitive(self.page > 0)
+        self.next.set_sensitive(self.page + per_view < pages)
+
+    def _page(self, cards: list[collection.Card]) -> Gtk.Widget:
+        grid = Gtk.Grid(row_homogeneous=True, column_homogeneous=True, row_spacing=10,
+                        column_spacing=10, css_classes=["binder-page"])
+        for index in range(POCKETS):
+            card = cards[index] if index < len(cards) else None
+            grid.attach(Pocket(self, card), index % COLUMNS, index // COLUMNS, 1, 1)
+        # Past the last page (the right side of a spread) the pockets stay empty,
+        # as in a real binder.
+        return Gtk.AspectFrame(ratio=1 / self.aspect, obey_child=False, child=grid)
+
+    def turn(self, step: int):
+        cards = len(self.visible_cards())
+        pages = max(1, math.ceil(cards / POCKETS))
+        new = self.page + step * self.pages_per_view
+        if 0 <= new < pages:
+            self.page = new
+            self._render()
+
+    # --- hover ---------------------------------------------------------------
+
+    def lift(self, pocket: Pocket, x, y):
+        self.lifted.lift(pocket)
+        if x is not None:
+            self.tilt(pocket, x, y)
+
+    def tilt(self, pocket: Pocket, x: float, y: float):
+        if self.lifted.pocket is pocket:
+            w, h = max(1, pocket.get_width()), max(1, pocket.get_height())
+            self.lifted.set_tilt(2 * x / w - 1, 2 * y / h - 1)
+
+    def drop(self, pocket: Pocket):
+        self.lifted.drop(pocket)
+
+    # --- events -----------------------------------------------------------
+
+    def _on_game_changed(self, dropdown, _pspec):
+        self.game = list(GAMES.values())[dropdown.get_selected()]
+        self.current_set = ALL_SETS
+        self.search.set_text("")
+        self.reload(force=True)
+
+    def select_game(self, game):
+        games = list(GAMES.values())
+        if game in games and games.index(game) != self.game_dropdown.get_selected():
+            self.game_dropdown.set_selected(games.index(game))
+
+    def _on_set_selected(self, _listbox, row):
+        if row is None or getattr(self, "_filling", False):
+            return
+        self.current_set = row.set_key
+        if self.search.get_text():
+            self.search.set_text("")
+        self._show_cards(reset=True)
+        self.set_dropdown.set_selected(self._set_keys.index(self.current_set))
+
+    def _on_set_dropdown(self, dropdown, _pspec):
+        if getattr(self, "_filling", False) or not hasattr(self, "_set_keys"):
+            return
+        index = dropdown.get_selected()
+        if index < len(self._set_keys):
+            row = self.set_list.get_row_at_index(index)
+            if row:
+                self.set_list.select_row(row)
+
+    def _on_narrow(self, *_):
+        self.sidebar.set_visible(not self.narrow)
+        self.set_dropdown.set_visible(self.narrow)
+        self.heading.set_visible(not self.narrow)
+
+    def _on_scroll(self, _controller, _dx, dy):
+        if dy:
+            self.turn(1 if dy > 0 else -1)
+            return True
+        return False
+
+    def _on_key(self, _controller, keyval, _code, state):
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            return False
+        if keyval in (Gdk.KEY_Page_Down,):
+            self.turn(1)
+            return True
+        if keyval in (Gdk.KEY_Page_Up,):
+            self.turn(-1)
+            return True
+        return False
+
+    # --- details and prices ----------------------------------------------------
+
+    def show_details(self, card: collection.Card):
+        self.lifted.drop()
+        CardDialog(self, card).present(self.window)
+
+    def save_changes(self, card: collection.Card, fields: dict):
+        path = self.path
+
+        def work():
+            return collection.update(path, [(card, fields)])
+
+        self._write(work, "Card updated")
+
+    def remove(self, card: collection.Card):
+        path = self.path
+
+        def work():
+            return collection.remove(path, card)
+
+        self._write(work, f"{card.name} removed from the collection")
+
+    def update_prices(self):
+        game, path, cards = self.game, self.path, list(self.cards)
+        if not cards:
+            return
+        self.prices_button.set_sensitive(False)
+        self.window.toast(f"Looking up prices for {len(cards)} cards…")
+
+        def work():
+            changes, failed = [], 0
+            for card in cards:
+                info = CardInfo(card.name, card.code, set_name=card.set, rarity=card.rarity,
+                                language=card.language.lower(), english_name=card.english,
+                                card_id=card.card_id)
+                try:
+                    price = game.price(info, card.variant, max_age=3600)
+                except OSError:
+                    failed += 1
+                    continue
+                if price:
+                    changes.append((card, {"price": price.value, "price_date": price.date}))
+            if failed == len(cards):
+                raise OSError("the price database is not reachable")
+            return collection.update(path, changes), len(changes)
+
+        def done(result, error):
+            self.prices_button.set_sensitive(True)
+            if isinstance(error, collection.Busy):
+                self.window.toast(f"{path.name} is open in another program: close it first")
+            elif error:
+                self.window.toast(f"Could not update prices: {error}")
+            else:
+                cards, count = result
+                self.loaded_from = None
+                self.set_cards(cards)
+                self.window.toast(f"Prices updated for {count} cards")
+
+        self.window.run_in_thread(work, done)
+
+    def _write(self, work, message: str):
+        path = self.path
+
+        def done(cards, error):
+            if isinstance(error, collection.Busy):
+                self.window.toast(f"{path.name} is open in another program: close it first")
+            elif error:
+                self.window.toast(f"Could not change {path.name}: {error}")
+            else:
+                self.loaded_from = None
+                self.set_cards(cards)
+                self.window.owned.pop(self.game.id, None)
+                self.window.toast(message)
+
+        self.window.run_in_thread(work, done)
+
+
+class CardDialog(Adw.Dialog):
+    """Everything about one card of the collection, with the user's fields editable."""
+
+    __gtype_name__ = "TcgCardDialog"
+
+    def __init__(self, view: BinderView, card: collection.Card):
+        super().__init__(title=card.name, content_width=760, content_height=640,
+                         width_request=340, height_request=400)
+        self.view, self.card = view, card
+
+        picture = Gtk.Picture(content_fit=Gtk.ContentFit.CONTAIN, can_shrink=True,
+                              width_request=260, margin_start=18, margin_top=6,
+                              margin_bottom=18, valign=Gtk.Align.START)
+        picture.set_size_request(260, int(260 * view.aspect))
+        if card.image:
+            texture = view.textures.get(card.image, LARGE_HEIGHT, picture.set_paintable)
+            if texture:
+                picture.set_paintable(texture)
+
+        page = Adw.PreferencesPage()
+        facts = Adw.PreferencesGroup()
+        details = " · ".join(part for part in (
+            card.rarity, card.language, "1st Edition" if card.edition else "") if part)
+        price = money(card.price)
+        if card.price_date:
+            price += f" on {card.price_date}"
+        if card.price is not None and card.quantity > 1:
+            price += f" · {card.quantity}× = {money(card.value)}"
+        english = card.english if card.english and card.english != card.name else ""
+        for title, value in (("Set", " · ".join(p for p in (card.code, card.set) if p)),
+                             ("English Name", english), ("Details", details),
+                             ("Price", price)):
+            if value:
+                row = Adw.ActionRow(title=title, subtitle=value, subtitle_selectable=True,
+                                    css_classes=["property"])
+                facts.add(row)
+        page.add(facts)
+
+        mine = Adw.PreferencesGroup(title="Your Notes")
+        self.quantity = Adw.SpinRow.new_with_range(1, 999, 1)
+        self.quantity.set_title("Quantity")
+        self.quantity.set_value(card.quantity)
+        mine.add(self.quantity)
+        self.condition = self._choice("Condition", collection.CONDITIONS, card.condition)
+        mine.add(self.condition)
+        variants = view.game.variants
+        if variants:
+            self.variant = self._choice("Variant", variants, card.variant)
+        else:
+            self.variant = Adw.EntryRow(title="Variant", text=card.variant)
+        mine.add(self.variant)
+        self.location = Adw.EntryRow(title="Storage", text=card.location)
+        mine.add(self.location)
+        self.trade = Adw.SwitchRow(title="For Trade",
+                                   active=card.trade.lower() in ("yes", "ja", "true", "1", "x"))
+        mine.add(self.trade)
+        self.notes = Adw.EntryRow(title="Notes", text=card.notes)
+        mine.add(self.notes)
+        page.add(mine)
+
+        actions = Adw.PreferencesGroup()
+        buttons = Gtk.Box(spacing=8, halign=Gtk.Align.CENTER)
+        if card.market:
+            market = Gtk.Button(label="Open on Cardmarket", css_classes=["pill"])
+            market.connect("clicked", lambda *_: Gtk.UriLauncher(uri=card.market)
+                           .launch(view.window, None, None))
+            buttons.append(market)
+        if card.image and Path(card.image).exists():
+            show = Gtk.Button(label="Show Image", css_classes=["pill"])
+            show.connect("clicked", lambda *_: Gtk.FileLauncher(
+                file=Gio.File.new_for_path(card.image)).open_containing_folder(
+                    view.window, None, None))
+            buttons.append(show)
+        remove = Gtk.Button(label="Remove", css_classes=["pill", "destructive-action"])
+        remove.connect("clicked", self._on_remove)
+        buttons.append(remove)
+        actions.add(buttons)
+        page.add(actions)
+
+        body = Gtk.Box(spacing=6)
+        body.append(picture)
+        body.append(page)
+        page.set_hexpand(True)
+        page.set_vexpand(True)
+        toolbar = Adw.ToolbarView(content=body)
+        toolbar.add_top_bar(Adw.HeaderBar())
+        self.set_child(toolbar)
+        # On a narrow screen the picture goes above the fields, smaller.
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 620sp"))
+        narrow.add_setter(body, "orientation", Gtk.Orientation.VERTICAL)
+        narrow.add_setter(picture, "width-request", 120)
+        narrow.add_setter(picture, "height-request", int(120 * view.aspect))
+        narrow.add_setter(picture, "halign", Gtk.Align.CENTER)
+        narrow.add_setter(picture, "margin-start", 0)
+        narrow.add_setter(picture, "margin-bottom", 0)
+        narrow.add_setter(buttons, "orientation", Gtk.Orientation.VERTICAL)
+        self.add_breakpoint(narrow)
+        self.connect("closed", self._on_closed)
+
+    def _choice(self, title: str, options: list[str], current: str) -> Adw.ComboRow:
+        values = ["–", *options]
+        row = Adw.ComboRow(title=title, model=Gtk.StringList.new(values))
+        if current in options:
+            row.set_selected(options.index(current) + 1)
+        row.values = values
+        return row
+
+    @staticmethod
+    def _value(row) -> str:
+        if isinstance(row, Adw.ComboRow):
+            index = row.get_selected()
+            return "" if index == 0 else row.values[index]
+        return row.get_text().strip()
+
+    def changes(self) -> dict:
+        card, fields = self.card, {}
+        new = {
+            "quantity": int(self.quantity.get_value()),
+            "condition": self._value(self.condition),
+            "variant": self._value(self.variant),
+            "location": self._value(self.location),
+            "trade": "Yes" if self.trade.get_active() else
+                     ("No" if card.trade else ""),
+            "notes": self._value(self.notes),
+        }
+        for key, value in new.items():
+            if value != getattr(card, key):
+                fields[key] = value
+        return fields
+
+    def _on_closed(self, *_):
+        if getattr(self, "_removed", False):
+            return
+        fields = self.changes()
+        if fields:
+            self.view.save_changes(self.card, fields)
+
+    def _on_remove(self, *_):
+        dialog = Adw.AlertDialog(heading=f"Remove {self.card.name}?",
+                                 body="The row is deleted from the workbook. "
+                                      "The card's image stays where it is.")
+        dialog.add_response("cancel", "Cancel")
+        dialog.add_response("remove", "Remove")
+        dialog.set_response_appearance("remove", Adw.ResponseAppearance.DESTRUCTIVE)
+        dialog.connect("response", self._on_remove_response)
+        dialog.present(self)
+
+    def _on_remove_response(self, _dialog, response):
+        if response == "remove":
+            self._removed = True
+            self.view.remove(self.card)
+            self.close()
+
+
+def install_css(display: Gdk.Display) -> None:
+    provider = Gtk.CssProvider()
+    provider.load_from_string(CSS)
+    Gtk.StyleContext.add_provider_for_display(display, provider,
+                                              Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

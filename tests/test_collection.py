@@ -90,3 +90,44 @@ def test_busy_workbook_keeps_cards_for_later(tmp_path):
 
 def test_load_missing_file(tmp_path):
     assert collection.load(tmp_path / "nothing.xlsx") == []
+
+
+def test_update_user_fields_and_price(tmp_path):
+    path = collection.path_for(tmp_path, "yugioh")
+    cards = collection.add(path, [card(), card("AMDE-DE060", name="Xyz-Wiedergeburt")])
+    cards = collection.update(path, [
+        (cards[0], {"condition": "Near Mint", "location": "Binder 1", "quantity": 4}),
+        (cards[1], {"price": 0.5, "price_date": "2026-12-06", "notes": ""}),
+    ])
+    assert (cards[0].condition, cards[0].location, cards[0].quantity) == ("Near Mint", "Binder 1", 4)
+    assert cards[1].price == pytest.approx(0.5) and cards[1].price_date == "2026-12-06"
+
+
+def test_update_finds_moved_rows(tmp_path):
+    path = collection.path_for(tmp_path, "yugioh")
+    cards = collection.add(path, [card(), card("AMDE-DE060")])
+    workbook = openpyxl.load_workbook(path)
+    workbook["Cards"].insert_rows(2)  # the user added a row above
+    workbook.save(path)
+    cards = collection.update(path, [(cards[1], {"notes": "found"})])
+    assert next(c for c in cards if c.code == "AMDE-DE060").notes == "found"
+
+
+def test_remove_moves_rows_up(tmp_path):
+    path = collection.path_for(tmp_path, "yugioh")
+    cards = collection.add(path, [card(), card("AMDE-DE060", price=0.5, quantity=2),
+                                  card("AMDE-DE036", price=0.25)])
+    cards = collection.remove(path, cards[0])
+    assert [c.code for c in cards] == ["AMDE-DE060", "AMDE-DE036"]
+    assert cards[0].market == "https://example.org/card" and cards[0].row == 2
+    sheet = openpyxl.load_workbook(path)["Cards"]
+    headers = [c.value for c in sheet[1]]
+    value = sheet.cell(2, headers.index("Value (€)") + 1).value
+    assert "H2*I2" in value
+    assert sheet.cell(4, 1).value is None
+
+
+def test_card_id_column(tmp_path):
+    path = collection.path_for(tmp_path, "pokemon")
+    cards = collection.add(path, [card("OBF 094/197", card_id="sv03-094", edition=False)])
+    assert cards[0].card_id == "sv03-094"
