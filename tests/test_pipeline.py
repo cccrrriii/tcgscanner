@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 
+from tcgscanner import pipeline
 from tcgscanner.pipeline import save_card
 
 
@@ -36,3 +37,38 @@ def test_keep_recent_scans(tmp_path, monkeypatch):
     left = sorted(p.name for p in pipeline.recent_scans_dir().iterdir())
     assert len(left) == pipeline.RECENT_SCANS
     assert paths[-1].name in left and paths[-1].suffix == ".jpg"
+
+
+def test_round_corners():
+    image = np.full((880, 630, 3), 100, np.uint8)
+    rounded = pipeline.round_corners(image, 32.0)
+    assert rounded.shape == (880, 630, 4)
+    assert (rounded[:, :, :3] == image).all()
+    alpha = rounded[:, :, 3]
+    for y, x in ((0, 0), (0, 629), (879, 0), (879, 629), (5, 5)):
+        assert alpha[y, x] == 0
+    for y, x in ((0, 32), (32, 0), (440, 0), (0, 315), (440, 315), (879, 597), (25, 25)):
+        assert alpha[y, x] == 255
+    # With an inset, the outermost pixels become transparent as well.
+    inset = pipeline.round_corners(image, 32.0, inset=2.0)[:, :, 3]
+    assert inset[440, 0] == 0 and inset[440, 1] < 255 and inset[440, 3] == 255
+    # The arc is smooth: some pixels are partly transparent.
+    assert ((alpha[:32, :32] > 0) & (alpha[:32, :32] < 255)).any()
+    # Symmetric in all four corners.
+    assert (alpha[:40, :40] == alpha[:40, ::-1][:, :40]).all()
+    assert (alpha[:40, :40] == alpha[::-1][:40, :40]).all()
+
+
+def test_card_result_rounded_uses_the_game_radius():
+    from tcgscanner.games import GAMES
+
+    image = np.full((2000, 1430, 3), 90, np.uint8)
+    result = pipeline.CardResult(image=image, game=GAMES["pokemon"])
+    assert result.enhanced(0.0).shape[2] == 3
+    rounded = result.enhanced(0.0, rounded=True)
+    assert rounded.shape[2] == 4
+    radius = 3.2 * 2000 / 88  # about 73 px
+    assert rounded[int(radius * 0.25), int(radius * 0.25), 3] == 0
+    assert rounded[int(radius), int(radius), 3] == 255
+    assert rounded[1000, 0, 3] == 0  # the mixed outer pixel is cut off
+    assert result.enhanced(0.0, rounded=True) is rounded  # cached

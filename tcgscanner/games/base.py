@@ -36,6 +36,10 @@ class CardGame(ABC):
     display_name: str
     # Physical card size in millimetres, portrait (width, height).
     card_size_mm: tuple[float, float]
+    # Radius of the card's rounded corners in millimetres, measured on real
+    # scans and rounded up a little: a sliver less card looks better than a
+    # speck of scanner lid in the corner.
+    corner_radius_mm: float = 0.0
     # Rarities the user can pick from when the database is unsure.
     rarities: list[str] = []
 

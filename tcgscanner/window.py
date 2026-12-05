@@ -30,8 +30,13 @@ def to_texture(image: np.ndarray, max_height: int | None = None) -> Gdk.Texture:
     if max_height and image.shape[0] > max_height:
         scale = max_height / image.shape[0]
         image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    h, w = image.shape[:2]
+    if image.ndim == 3 and image.shape[2] == 4:  # rounded corners: keep the transparency
+        rgba = np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGRA2RGBA))
+        return Gdk.MemoryTexture.new(
+            w, h, Gdk.MemoryFormat.R8G8B8A8, GLib.Bytes.new(rgba.tobytes()), w * 4
+        )
     rgb = np.ascontiguousarray(cv2.cvtColor(image, cv2.COLOR_BGR2RGB))
-    h, w = rgb.shape[:2]
     return Gdk.MemoryTexture.new(
         w, h, Gdk.MemoryFormat.R8G8B8, GLib.Bytes.new(rgb.tobytes()), w * 3
     )
@@ -130,8 +135,7 @@ class CardRow(Adw.PreferencesRow):
         self.strength = strength
         self.set_saved(None)
         # Enhancing a 600 dpi card takes a moment: do it off the UI thread.
-        self.window.run_in_thread(lambda: self.result.enhanced(strength),
-                                  lambda *_: self.update_picture())
+        self.window.run_in_thread(lambda: self.image, lambda *_: self.update_picture())
 
     def _add_rarity_menu(self, info: Gtk.Box, result: pipeline.CardResult):
         known = result.info.rarities or ([result.info.rarity] if result.info.rarity else [])
@@ -167,8 +171,9 @@ class CardRow(Adw.PreferencesRow):
 
     @property
     def image(self) -> np.ndarray:
-        """The card as it will be saved: enhanced if the user chose so."""
-        return self.result.enhanced(self.strength)
+        """The card as it will be saved: enhanced and with round corners if
+        the user chose so."""
+        return self.result.enhanced(self.strength, self.window.settings.round_corners)
 
     def update_picture(self):
         self.picture.set_paintable(to_texture(self.image, THUMB_HEIGHT * 2))
@@ -322,6 +327,13 @@ class Window(Adw.ApplicationWindow):
         folder.mkdir(parents=True, exist_ok=True)
         Gtk.FileLauncher(file=Gio.File.new_for_path(str(folder))).launch(self, None, None)
 
+    def on_round_corners(self, *_):
+        self.settings.round_corners = self.corners_row.get_active()
+        self.settings.save()
+        for row in self.rows:
+            row.set_saved(None)
+            row.update_picture()
+
     def on_keep_raw(self, *_):
         self.settings.keep_raw = self.raw_row.get_active()
         self.settings.save()
@@ -406,6 +418,14 @@ class Window(Adw.ApplicationWindow):
             self._name_slots.append((slot, check))
         self._show_name_parts()
         group.add(self.name_row)
+
+        self.corners_row = Adw.SwitchRow(
+            title="Round Corners",
+            subtitle="Cut the corners round like the real card, transparent outside",
+            active=self.settings.round_corners,
+        )
+        self.corners_row.connect("notify::active", self.on_round_corners)
+        group.add(self.corners_row)
 
         self.raw_row = Adw.SwitchRow(
             title="Save Raw Scans Too",

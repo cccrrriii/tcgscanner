@@ -17,6 +17,9 @@ from .enhance import enhance
 from .games import CardGame, CardInfo
 
 logger = logging.getLogger(__name__)
+# With rounded corners, this much of the card's edge is cut off too: the outer
+# pixels mix card and scanner background (up to 3 px at 600 dpi).
+EDGE_INSET_MM = 0.12
 
 
 @dataclass
@@ -29,13 +32,18 @@ class CardResult:
     game: CardGame | None = None
     _enhanced: dict = field(default_factory=dict, repr=False, compare=False)
 
-    def enhanced(self, strength: float) -> np.ndarray:
-        """The image with `enhance.enhance` applied; cached per strength."""
-        if not strength:
-            return self.image
-        if strength not in self._enhanced:
-            self._enhanced[strength] = enhance(self.image, strength)
-        return self._enhanced[strength]
+    def enhanced(self, strength: float, rounded: bool = False) -> np.ndarray:
+        """The image with `enhance.enhance` applied and, if `rounded`, with
+        transparent rounded corners (BGRA); cached."""
+        key = (strength, rounded)
+        if key not in self._enhanced:
+            image = enhance(self.image, strength) if strength else self.image
+            radius = self.game.corner_radius_mm if self.game else 0.0
+            if rounded and radius:
+                px_per_mm = image.shape[0] / self.game.card_size_mm[1]
+                image = round_corners(image, radius * px_per_mm, EDGE_INSET_MM * px_per_mm)
+            self._enhanced[key] = image
+        return self._enhanced[key]
 
     def name_as(self, parts: list[str]) -> str:
         """Suggested file name from the given parts (see FILENAME_PARTS)."""
@@ -52,6 +60,29 @@ class CardResult:
 class ScanResult:
     cards: list[CardResult] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+
+
+def round_corners(image: np.ndarray, radius: float, inset: float = 0.0) -> np.ndarray:
+    """Return `image` as BGRA, transparent outside a rounded rectangle.
+
+    The rectangle has corners of `radius` pixels and lies `inset` pixels inside
+    the image border: the outermost pixels of a cut-out card are partly
+    scanner background, which shows as a light rim. Edges are anti-aliased.
+    """
+    h, w = image.shape[:2]
+    half_w, half_h = w / 2 - inset, h / 2 - inset
+    radius = max(0.0, min(radius, half_w, half_h))
+    # Signed distance of every pixel centre to the rounded rectangle (negative
+    # inside), see https://iquilezles.org/articles/distfunctions2d/.
+    y, x = np.ogrid[0:h, 0:w]
+    qx = np.abs(x + 0.5 - w / 2).astype(np.float32) - (half_w - radius)
+    qy = np.abs(y + 0.5 - h / 2).astype(np.float32) - (half_h - radius)
+    outside = np.hypot(np.maximum(qx, 0), np.maximum(qy, 0))
+    distance = outside + np.minimum(np.maximum(qx, qy), 0) - radius
+    alpha = np.clip(0.5 - distance, 0.0, 1.0)
+    bgra = cv2.cvtColor(image, cv2.COLOR_BGR2BGRA)
+    bgra[:, :, 3] = (alpha * 255).round().astype(np.uint8)
+    return bgra
 
 
 def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:

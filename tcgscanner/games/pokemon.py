@@ -132,6 +132,7 @@ class Pokemon(CardGame):
     id = "pokemon"
     display_name = "Pokémon"
     card_size_mm = (63.0, 88.0)
+    corner_radius_mm = 3.2  # 1/8 inch
     rarities = RARITIES
 
     def __init__(self):
