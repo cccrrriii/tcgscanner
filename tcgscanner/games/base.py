@@ -140,6 +140,16 @@ class CardGame(ABC):
         cached."""
         return []
 
+    def search(self, query: str, language: str, limit: int = 60) -> list:
+        """Cards whose name contains `query`, as deck.DeckCard, names in
+        `language` where the database has them. Raises OSError when offline."""
+        return []
+
+    def deck_details(self, card):
+        """`card` (a deck.DeckCard) with what the deck rules and the export
+        need, looked up if the search did not give it."""
+        return card
+
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         """The foil parts of a card with this rarity (none by default)."""
         return []

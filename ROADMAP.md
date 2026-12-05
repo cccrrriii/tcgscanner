@@ -5,14 +5,12 @@ change. Suggestions are welcome as issues.
 
 ## In the app
 
-- **Deck builder** (in progress): a Decks tab with a search over all cards of a game,
-  your own cards in colour and the ones you lack in grey, the deck rules of each game
-  (Yu-Gi-Oh!: 40–60 main, up to 15 extra and side, 3 copies, banlist; Pokémon: 60
-  cards, 4 copies) and export to `.ydk` and Pokémon TCG Live lists.
+- **Deck builder, next steps**: card details in a dialog, filters (type, attribute,
+  set), sorting, import of `.ydk` files and deck lists, and one deck as a trade list.
 - **More card games**: One Piece, Magic, Lorcana, … (see the README on how to help).
 
 Done: card details inside the saved PNGs, trade lists to export and compare, offline
-mode.
+mode, the Decks tab (search, rules, export).
 
 ## A website (later, maybe)
 

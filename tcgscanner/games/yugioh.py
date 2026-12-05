@@ -285,6 +285,38 @@ class YuGiOh(CardGame):
             offset += 500
         return [found[number] for number in sorted(found)]
 
+    def search(self, query: str, language: str, limit: int = 60) -> list:
+        from ..deck import DeckCard
+
+        found: dict[str, DeckCard] = {}
+        # YGOPRODeck has German, French, Italian and Portuguese names, but not
+        # yet for the newest cards: search those languages and English.
+        languages = ([language] if language in ("de", "fr", "it", "pt") else []) + ["en"]
+        for lang in languages:
+            params = {"fname": query, "num": str(limit), "offset": "0"}
+            if lang != "en":
+                params["language"] = lang
+            try:
+                data = http.get_json(f"{API}/cardinfo.php", params, max_age=SET_LIST_AGE)
+            except http.NotFound:
+                continue
+            for card in data.get("data", []):
+                key = str(card.get("id", ""))
+                if not key or key in found:
+                    continue
+                images = card.get("card_images") or [{}]
+                ban = (card.get("banlist_info") or {}).get("ban_tcg", "")
+                found[key] = DeckCard(
+                    id=key, name=card.get("name", ""), kind=card.get("frameType", ""),
+                    image=images[0].get("image_url_small", ""),
+                    english_name=card.get("name", "") if lang == "en" else "",
+                    limit={"Forbidden": 0, "Banned": 0, "Limited": 1,
+                           "Semi-Limited": 2}.get(ban))
+        needle = query.lower()
+        cards = sorted(found.values(), key=lambda c: (not c.name.lower().startswith(needle),
+                                                      c.name.lower()))
+        return cards[:limit]
+
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         if rarity in FOILS:
             return FOILS[rarity]

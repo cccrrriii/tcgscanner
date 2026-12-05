@@ -109,6 +109,24 @@ check) is in the app menu (☰)
   - Nothing is uploaded: you share the file yourself. The format is described in
     [`tcgscanner/trade.py`](tcgscanner/trade.py).
 
+**Decks tab**
+
+![The Decks tab: a deck, the rule check and the card search](data/screenshots/decks.png)
+
+- Build decks from a search over **all** cards of the game, not only yours. Cards you
+  own are shown in colour, the others in grey, and every card says how many you own.
+- The deck rules are checked as you go: Yu-Gi-Oh! 40–60 cards in the Main Deck, up to
+  15 in the Extra and Side Deck, 3 copies, the current TCG banlist; Pokémon exactly
+  60 cards, 4 copies of a name (any printing), at least one Basic Pokémon.
+- Extra Deck monsters go to the Extra Deck by themselves; the arrows move a card
+  between Main and Side Deck.
+- Export: **Save as .ydk** (Yu-Gi-Oh! simulators and deck sites), **Copy Deck List**
+  (for Pokémon in the form Pokémon TCG Live imports) and **Copy Missing Cards**, the
+  cards you still need.
+- Decks are saved as small files in the game's folder (`decks/`). Searches need the
+  internet; YGOPRODeck does not have German names for the newest Yu-Gi-Oh! cards yet,
+  those show in English.
+
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
 

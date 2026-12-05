@@ -332,6 +332,45 @@ class Pokemon(CardGame):
                 main=not official or (number.isdigit() and int(number) <= official)))
         return cards
 
+    def search(self, query: str, language: str, limit: int = 60) -> list:
+        from ..deck import DeckCard
+
+        language = language if language in LANGUAGES else "en"
+        params = {"name": query, "pagination:page": "1", "pagination:itemsPerPage": str(limit)}
+        try:
+            data = http.get_json(f"{API}/{language}/cards", params, max_age=SET_LIST_AGE)
+        except http.NotFound:
+            return []
+        cards = [DeckCard(id=card["id"], name=card.get("name", ""),
+                          image=f"{card['image']}/low.png" if card.get("image") else "")
+                 for card in data if isinstance(card, dict) and card.get("id")]
+        needle = query.lower()
+        # Names that start with the query first, then printings with a picture.
+        return sorted(cards, key=lambda c: (not c.name.lower().startswith(needle),
+                                            not c.image))
+
+    def deck_details(self, card):
+        if card.kind:
+            return card
+        detail = self._card(card.id, "en")
+        if not detail:
+            return card
+        category = detail.get("category", "")
+        if category == "Pokemon":
+            card.kind = "Pokemon-basic" if detail.get("stage") == "Basic" else "Pokemon"
+        else:
+            card.kind = category
+        # TCGdex calls basic energy "Normal" (special energy is "Special").
+        card.basic_energy = (category == "Energy"
+                             and detail.get("energyType") in ("Normal", "Basic"))
+        card.english_name = detail.get("name", "")
+        card.number = str(detail.get("localId", ""))
+        set_id = (detail.get("set") or {}).get("id", "")
+        if set_id:
+            card.set_code = ((self._set(set_id, "en").get("abbreviation") or {})
+                             .get("official", ""))
+        return card
+
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         if rarity in FULL_ART:
             return [Foil(sparkle=True)]
