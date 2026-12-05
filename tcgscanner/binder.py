@@ -27,8 +27,9 @@ from gi.repository import (
     Pango,
 )
 
-from . import collection
+from . import collection, foil
 from .games import GAMES, CardInfo
+from .games.base import Foil
 
 logger = logging.getLogger(__name__)
 
@@ -89,7 +90,13 @@ class Textures:
     def get(self, path: str, height: int, ready) -> Gdk.Texture | None:
         """The texture if loaded; otherwise None, and `ready(texture)` is called
         in the main loop once it is (with None if the image is missing)."""
-        key = (path, height)
+        return self._get((path, height), ready, lambda: _scaled_texture(path, height))
+
+    def get_foil(self, path: str, areas: list[Foil], ready) -> Gdk.Texture | None:
+        """The foil mask of a card image, like `get`."""
+        return self._get((path, tuple(areas)), ready, lambda: _foil_texture(path, areas))
+
+    def _get(self, key, ready, load) -> Gdk.Texture | None:
         if key in self._cache:
             return self._cache[key]
         with self._lock:
@@ -97,20 +104,18 @@ class Textures:
                 self._waiting[key].append(ready)
                 return None
             self._waiting[key] = [ready]
-        threading.Thread(target=self._load, args=(key,), daemon=True).start()
+        threading.Thread(target=self._load, args=(key, load), daemon=True).start()
         return None
 
-    def _load(self, key):
-        path, height = key
+    def _load(self, key, load):
         try:
-            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, -1, height, True)
-        except GLib.Error as err:
-            logger.info("Cannot show %s: %s", path, err.message)
-            pixbuf = None
-        GLib.idle_add(self._loaded, key, pixbuf)
+            texture = load()
+        except Exception:  # a broken image must not break the binder
+            logger.exception("Cannot show %s", key[0])
+            texture = None
+        GLib.idle_add(self._loaded, key, texture)
 
-    def _loaded(self, key, pixbuf):
-        texture = Gdk.Texture.new_for_pixbuf(pixbuf) if pixbuf else None
+    def _loaded(self, key, texture):
         self._cache[key] = texture
         with self._lock:
             callbacks = self._waiting.pop(key, [])
@@ -119,7 +124,85 @@ class Textures:
         return False
 
 
-# PyGObject: `_rect(...)` returns a pointer into the temporary
+def _scaled_texture(path: str, height: int) -> Gdk.Texture | None:
+    try:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, -1, height, True)
+    except GLib.Error as err:
+        logger.info("Cannot show %s: %s", path, err.message)
+        return None
+    return Gdk.Texture.new_for_pixbuf(pixbuf)
+
+
+def _memory_texture(rgba) -> Gdk.Texture:
+    height, width = rgba.shape[:2]
+    return Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.R8G8B8A8,
+                                 GLib.Bytes.new(rgba.tobytes()), width * 4)
+
+
+def _foil_texture(path: str, areas: list[Foil]) -> Gdk.Texture | None:
+    import cv2
+    import numpy as np
+
+    image = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    if image is None or image.ndim != 3:
+        return None
+    mask = foil.mask(image, areas)
+    if mask is None:
+        return None
+    white = np.full_like(mask, 255)
+    return _memory_texture(np.dstack([white, white, white, mask]))
+
+
+_sparkles: Gdk.Texture | None = None
+
+
+def sparkle_texture() -> Gdk.Texture:
+    """A tile of small coloured glints, for secret rares and up."""
+    global _sparkles
+    if _sparkles is None:
+        import colorsys
+
+        import numpy as np
+
+        size = 96
+        rng = np.random.default_rng(7)
+        yy, xx = np.mgrid[0:size, 0:size]
+        tile = np.zeros((size, size, 4), np.float32)
+        for _ in range(26):
+            x, y = rng.uniform(0, size, 2)
+            radius = rng.uniform(0.6, 1.6)
+            # distance on the tile, wrapping round so the tiles join up
+            dx = (xx - x + size / 2) % size - size / 2
+            dy = (yy - y + size / 2) % size - size / 2
+            glow = np.exp(-(dx ** 2 + dy ** 2) / (2 * radius ** 2))
+            glow += 0.35 * np.exp(-(dx ** 2) / 0.5 - dy ** 2 / (8 * radius ** 2))
+            glow += 0.35 * np.exp(-(dy ** 2) / 0.5 - dx ** 2 / (8 * radius ** 2))
+            r, g, b = colorsys.hsv_to_rgb(rng.uniform(0, 1), 0.35, 1.0)
+            tile[..., 0] = np.maximum(tile[..., 0], glow * r)
+            tile[..., 1] = np.maximum(tile[..., 1], glow * g)
+            tile[..., 2] = np.maximum(tile[..., 2], glow * b)
+            tile[..., 3] = np.maximum(tile[..., 3], glow)
+        alpha = np.clip(tile[..., 3:], 1e-6, 1)
+        rgba = np.concatenate([np.clip(tile[..., :3] / alpha, 0, 1), alpha], axis=2)
+        _sparkles = _memory_texture((rgba * 255).astype(np.uint8))
+    return _sparkles
+
+
+RAINBOW = ["rgba(255,60,90,0.55)", "rgba(255,200,40,0.55)", "rgba(80,255,120,0.55)",
+           "rgba(40,210,255,0.55)", "rgba(150,90,255,0.55)", "rgba(255,60,200,0.55)",
+           "rgba(255,60,90,0.55)"]
+
+
+def _stops(colours: list[tuple[float, str]]) -> list[Gsk.ColorStop]:
+    stops = []
+    for offset, colour in colours:
+        stop = Gsk.ColorStop()
+        stop.offset, stop.color = offset, _rgba(colour)
+        stops.append(stop)
+    return stops
+
+
+# PyGObject: `Graphene.Rect().init(...)` returns a pointer into the temporary
 # object, which can be freed right away. These helpers keep the object.
 
 def _rect(x: float, y: float, width: float, height: float) -> Graphene.Rect:
@@ -292,6 +375,8 @@ class LiftedCard(Gtk.Widget):
         self.view = view
         self.pocket: Pocket | None = None
         self.texture: Gdk.Texture | None = None
+        self.foil: list[Foil] = []
+        self.foil_mask: Gdk.Texture | None = None
         self.progress = 0.0
         self.tilt = (0.0, 0.0)
         target = Adw.CallbackAnimationTarget.new(self._animate)
@@ -313,7 +398,19 @@ class LiftedCard(Gtk.Widget):
         if card.image:
             large = self.view.textures.get(card.image, LARGE_HEIGHT, self._large_loaded(pocket))
             self.texture = large or self.texture
+        self.foil = self.view.game.foil(card.rarity, card.variant)
+        self.foil_mask = None
+        if self.foil and card.image:
+            self.foil_mask = self.view.textures.get_foil(card.image, self.foil,
+                                                         self._mask_loaded(pocket))
         self._run(self.progress, 1.0)
+
+    def _mask_loaded(self, pocket):
+        def ready(texture):
+            if self.pocket is pocket:
+                self.foil_mask = texture
+                self.queue_draw()
+        return ready
 
     def _large_loaded(self, pocket):
         def ready(texture):
@@ -401,6 +498,8 @@ class LiftedCard(Gtk.Widget):
                                                card_rect)
             else:
                 snapshot.append_texture(self.texture, card_rect)
+            if self.foil_mask and hasattr(snapshot, "push_mask"):
+                self._draw_foil(snapshot, card_rect, tx, ty, t)
             # A soft highlight that moves with the tilt, like light on a sleeve.
             highlight = _rect(-w / 2, -h / 2, w, h)
             start = _point(-w / 2 * (1 + tx), -h / 2 * (1 + ty))
@@ -427,6 +526,43 @@ class LiftedCard(Gtk.Widget):
             snapshot.append_layout(info, _rgba("white"))
             snapshot.pop()
         snapshot.restore()
+
+    def _draw_foil(self, snapshot, rect: Graphene.Rect, tx: float, ty: float, t: float):
+        """Rainbow, glare and glints where the card is foil; they move as it tilts."""
+        w, h = rect.get_width(), rect.get_height()
+        x, y = rect.get_x(), rect.get_y()
+        strength = t * (0.5 + 0.5 * min(1.0, math.hypot(tx, ty)))
+        # push_mask records the mask first, then what it masks.
+        snapshot.push_mask(Gsk.MaskMode.ALPHA)
+        snapshot.append_texture(self.foil_mask, rect)
+        snapshot.pop()
+        snapshot.push_opacity(strength)
+        snapshot.push_blend(Gsk.BlendMode.SCREEN)
+        snapshot.append_texture(self.texture, rect)
+        snapshot.pop()
+        # Bands of colour across the card, shifted by the tilt
+        shift_x, shift_y = tx * w * 0.5, ty * h * 0.5
+        start = _point(x + shift_x, y + shift_y)
+        end = _point(x + shift_x + w * 0.55, y + shift_y + h * 0.35)
+        snapshot.append_repeating_linear_gradient(
+            rect, start, end, _stops([(i / 6, c) for i, c in enumerate(RAINBOW)]))
+        # A bright glare that runs across as the card turns
+        glare = 0.5 + 0.45 * max(-1.0, min(1.0, tx + ty * 0.5))
+        snapshot.append_linear_gradient(
+            rect, _point(x, y), _point(x + w, y + h),
+            _stops([(max(0.0, glare - 0.18), "rgba(255,255,255,0)"),
+                    (glare, "rgba(255,255,255,0.55)"),
+                    (min(1.0, glare + 0.18), "rgba(255,255,255,0)")]))
+        if any(area.sparkle for area in self.foil):
+            tile = sparkle_texture()
+            size = w / 5
+            offset_x, offset_y = tx * size * 0.6, ty * size * 0.6
+            snapshot.push_repeat(rect, _rect(x + offset_x, y + offset_y, size, size))
+            snapshot.append_texture(tile, _rect(x + offset_x, y + offset_y, size, size))
+            snapshot.pop()
+        snapshot.pop()  # blend
+        snapshot.pop()  # opacity
+        snapshot.pop()  # mask
 
     def _info_layout(self, card: collection.Card) -> Pango.Layout:
         facts = [card.code]

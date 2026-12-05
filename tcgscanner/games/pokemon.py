@@ -22,7 +22,7 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import PRICE_AGE, CardGame, CardInfo, Price
+from .base import PRICE_AGE, CardGame, CardInfo, Foil, Price
 
 API = "https://api.tcgdex.net/v2"
 logger = logging.getLogger(__name__)
@@ -53,6 +53,10 @@ RARITIES = [
     "Illustration rare", "Special illustration rare", "Hyper rare", "ACE SPEC Rare",
     "Shiny rare", "Shiny Ultra Rare", "Secret Rare", "Promo",
 ]
+
+ART_BOX = (0.068, 0.11, 0.925, 0.47)  # the picture of a normal card
+FULL_ART = {"Ultra Rare", "Illustration rare", "Special illustration rare", "Hyper rare",
+            "Shiny rare", "Shiny Ultra Rare", "Secret Rare", "ACE SPEC Rare"}
 
 
 def parse_number(text: str) -> tuple[str, str] | None:
@@ -289,6 +293,17 @@ class Pokemon(CardGame):
                 return Price(float(value), str(market.get("updated", ""))[:10],
                              "Cardmarket via TCGdex")
         return None
+
+    def foil(self, rarity: str, variant: str = "") -> list[Foil]:
+        if rarity in FULL_ART:
+            return [Foil(sparkle=True)]
+        if variant == "Reverse Holo":
+            return [Foil(ART_BOX, outside=True)]
+        if rarity == "Double rare":
+            return [Foil()]
+        if variant == "Holo" or "Holo" in rarity:
+            return [Foil(ART_BOX)]
+        return []
 
     def market_url(self, info: CardInfo) -> str:
         query = urllib.parse.quote_plus(info.english_name or info.name)

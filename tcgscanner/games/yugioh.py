@@ -20,7 +20,7 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import PRICE_AGE, CardGame, CardInfo, Price
+from .base import PRICE_AGE, CardGame, CardInfo, Foil, Price
 
 API = "https://db.ygoprodeck.com/api/v7"
 logger = logging.getLogger(__name__)
@@ -104,6 +104,26 @@ RARITIES = [
     "Ghost Rare", "Gold Rare", "Collector's Rare", "Starlight Rare",
     "Quarter Century Secret Rare", "Platinum Secret Rare", "Prismatic Secret Rare",
 ]
+
+
+# Foil parts by rarity (boxes measured on real cards)
+NAME_BOX = (0.06, 0.045, 0.82, 0.102)
+ART_BOX = (0.12, 0.18, 0.885, 0.706)
+FOIL_NAME = Foil(NAME_BOX, letters=True)
+FOIL_ART = Foil(ART_BOX)
+FOILS = {
+    "Common": [],
+    "Short Print": [],
+    "Rare": [FOIL_NAME],
+    "Super Rare": [FOIL_ART],
+    "Ultra Rare": [FOIL_NAME, FOIL_ART],
+    "Ultimate Rare": [FOIL_NAME, FOIL_ART],
+    "Gold Rare": [FOIL_NAME, FOIL_ART],
+    "Ghost Rare": [FOIL_ART],
+    "Collector's Rare": [Foil(sparkle=True)],
+    "Starlight Rare": [Foil(sparkle=True)],
+}
+FOIL_SECRET = [Foil(NAME_BOX, letters=True, sparkle=True), Foil(ART_BOX, sparkle=True)]
 
 
 class YuGiOh(CardGame):
@@ -213,6 +233,13 @@ class YuGiOh(CardGame):
         if value <= 0:
             return None
         return Price(value, dt.date.today().isoformat(), "Cardmarket via YGOPRODeck")
+
+    def foil(self, rarity: str, variant: str = "") -> list[Foil]:
+        if rarity in FOILS:
+            return FOILS[rarity]
+        if "Secret" in rarity:
+            return FOIL_SECRET
+        return [FOIL_NAME, FOIL_ART] if "Rare" in rarity else []
 
     def market_url(self, info: CardInfo) -> str:
         query = urllib.parse.quote_plus(info.english_name or info.name)

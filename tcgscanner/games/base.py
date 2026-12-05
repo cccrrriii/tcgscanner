@@ -27,6 +27,21 @@ class CardInfo:
     card_id: str = ""
 
 
+@dataclass(frozen=True)
+class Foil:
+    """Where a card is foil, as fractions of the card (x0, y0, x1, y1).
+
+    `letters`: only the lettering in the box (a foil name).
+    `outside`: everywhere except the box (a reverse holo).
+    `sparkle`: glittering points as well as the rainbow (secret rares and up).
+    """
+
+    box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+    letters: bool = False
+    outside: bool = False
+    sparkle: bool = False
+
+
 @dataclass
 class Price:
     """A market price in euros."""
@@ -91,6 +106,10 @@ class CardGame(ABC):
     def market_url(self, info: CardInfo) -> str:
         """A web page where the card can be bought or sold."""
         return ""
+
+    def foil(self, rarity: str, variant: str = "") -> list[Foil]:
+        """The foil parts of a card with this rarity (none by default)."""
+        return []
 
     def filename(self, info: CardInfo, parts=DEFAULT_FILENAME) -> str:
         """File name without extension, from the FILENAME_PARTS ids in `parts`."""

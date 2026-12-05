@@ -5,6 +5,7 @@ python.install_sources(
   'binder.py',
   'collection.py',
   'enhance.py',
+  'foil.py',
   'log.py',
   'main.py',
   'ocr.py',

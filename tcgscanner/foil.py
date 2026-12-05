@@ -1,0 +1,55 @@
+"""Where a card shines: masks for the foil effect of the lifted card in the binder.
+
+A game says where its rarities are foil (`CardGame.foil`); this turns that into
+a mask for one card image. Foil lettering is found by its difference from the
+frame colour: on a scan, silver letters often come out dark, because the foil
+reflects the scanner light away from the sensor.
+"""
+
+from __future__ import annotations
+
+import cv2
+import numpy as np
+
+from .games.base import Foil
+
+MASK_HEIGHT = 600
+LETTER_DISTANCE = 45  # colour distance (Lab) from the frame that makes a letter
+
+
+def letters_mask(strip: np.ndarray) -> np.ndarray:
+    """Pixels of `strip` (BGR) that differ from its most common colour."""
+    blurred = cv2.GaussianBlur(strip, (3, 3), 0)
+    lab = cv2.cvtColor(blurred, cv2.COLOR_BGR2LAB).astype(np.float32)
+    frame = np.median(lab.reshape(-1, 3), axis=0)
+    mask = (np.linalg.norm(lab - frame, axis=2) > LETTER_DISTANCE).astype(np.uint8) * 255
+    kernel = np.ones((3, 3), np.uint8)
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    return cv2.dilate(mask, kernel)
+
+
+def mask(image: np.ndarray, areas: list[Foil]) -> np.ndarray | None:
+    """An 8-bit mask, 255 where the card in `image` (BGR or BGRA) is foil."""
+    if not areas:
+        return None
+    h, w = image.shape[:2]
+    if h > MASK_HEIGHT:
+        image = cv2.resize(image, (round(w * MASK_HEIGHT / h), MASK_HEIGHT),
+                           interpolation=cv2.INTER_AREA)
+        h, w = image.shape[:2]
+    colour = image[..., :3]
+    result = np.zeros((h, w), np.uint8)
+    for area in areas:
+        x0, y0, x1, y1 = (round(area.box[0] * w), round(area.box[1] * h),
+                          round(area.box[2] * w), round(area.box[3] * h))
+        part = np.zeros_like(result)
+        if area.letters:
+            part[y0:y1, x0:x1] = letters_mask(colour[y0:y1, x0:x1])
+        else:
+            part[y0:y1, x0:x1] = 255
+        if area.outside:
+            part = 255 - part
+        result = np.maximum(result, part)
+    if image.shape[2] == 4:  # rounded corners
+        result = np.minimum(result, image[..., 3])
+    return cv2.GaussianBlur(result, (3, 3), 0)
