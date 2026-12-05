@@ -712,7 +712,7 @@ class Window(Adw.ApplicationWindow):
 
         def work():
             image = scanner.scan(name, dpi)
-            GLib.idle_add(self.title.set_subtitle, "Saving raw scan…")
+            GLib.idle_add(self.title.set_label, "Saving raw scan…")
             stem = time.strftime(f"scan-%Y%m%d-%H%M%S-{dpi}dpi")
             try:
                 recent = pipeline.keep_recent_scan(image, stem)
@@ -767,13 +767,13 @@ class Window(Adw.ApplicationWindow):
         def progress(index, total, result):
             result.enhanced(strength, rounded)  # in this thread, not in the UI
             GLib.idle_add(self.add_card, result)
-            GLib.idle_add(self.title.set_subtitle, f"Identifying card {index} of {total}…")
+            GLib.idle_add(self.title.set_label, f"Identifying card {index} of {total}…")
 
         def work():
             warnings, count = [], 0
             self._load_owned(game)
             for image in images:
-                GLib.idle_add(self.title.set_subtitle, "Looking for cards…")
+                GLib.idle_add(self.title.set_label, "Looking for cards…")
                 scan = pipeline.process(image, game, progress)
                 warnings += scan.warnings
                 count += len(scan.cards)
