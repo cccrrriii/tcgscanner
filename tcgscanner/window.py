@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import APP_NAME, binder, collection, enhance, ocr, pipeline, scanner, updates
+from . import APP_NAME, binder, collection, enhance, ocr, pipeline, pngmeta, scanner, updates
 from .games import GAMES, http
 from .games.base import FILENAME_PARTS
 from .settings import Settings, base_folder, game_folder
@@ -172,6 +172,10 @@ class CardRow(Adw.PreferencesRow):
     def show_quantity(self, visible: bool):
         for widget in getattr(self, "quantity_widgets", []):
             widget.set_visible(visible)
+
+    def png_info(self) -> dict | None:
+        """The card's information for the saved PNG, with the user's choices."""
+        return self.result.png_info()
 
     def collection_card(self) -> collection.Card | None:
         quantity = int(self.quantity.get_value()) if hasattr(self, "quantity") else 1
@@ -828,7 +832,9 @@ class Window(Adw.ApplicationWindow):
                 image = cv2.imdecode(data, cv2.IMREAD_COLOR)
                 if image is None:
                     raise ValueError(f"Cannot read {Path(path).name}")
-                images.append(image)
+                # A card saved by this app knows what it is: no need to read it.
+                info = pngmeta.card_info(data.tobytes())
+                images.append((image, info) if info else image)
             return images
 
         self.set_busy(True, "Loading…")
@@ -851,6 +857,14 @@ class Window(Adw.ApplicationWindow):
             warnings, count = [], 0
             self._load_owned(game)
             for image in images:
+                if isinstance(image, tuple):
+                    result = pipeline.CardResult.from_png_info(*image)
+                    if result:
+                        logger.info("Opened saved card %s (%s)", result.code, result.info.name)
+                        count += 1
+                        progress(count, count, result)
+                        continue
+                    image = image[0]
                 GLib.idle_add(self.title.set_label, "Looking for cards…")
                 scan = pipeline.process(image, game, progress)
                 warnings += scan.warnings
@@ -916,7 +930,8 @@ class Window(Adw.ApplicationWindow):
                 continue
             try:
                 folder = self.game_folder(row.result.game)
-                row.set_saved(pipeline.save_card(row.image, folder, row.stem))
+                row.set_saved(pipeline.save_card(row.image, folder, row.stem,
+                                                 row.png_info()))
                 saved += 1
             except OSError as err:
                 logger.error("Saving %s failed: %s", row.stem, err)

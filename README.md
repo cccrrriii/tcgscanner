@@ -41,6 +41,10 @@ selling.
 - Each game gets its own folder in the folder you save to (`TCGScanner/yugioh`,
   `TCGScanner/pokemon`), made when its first card is saved, so choosing a game by
   mistake leaves no empty folder behind.
+- Every saved PNG carries the card's details (game, set number, name, set, rarity,
+  language, 1st edition) inside the file. Opening such a PNG with the open button names
+  the card at once, without reading it again and without internet. The format is
+  described in [`tcgscanner/pngmeta.py`](tcgscanner/pngmeta.py).
 - Optionally keep every raw scan next to your cards.
 - Tells you when a new version is available (once a day, can be turned off).
 
