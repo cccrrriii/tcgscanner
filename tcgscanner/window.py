@@ -69,10 +69,10 @@ class CardRow(Adw.PreferencesRow):
         self._auto_name = result.name_as(window.name_parts)
         self.entry = Gtk.Entry(text=self._auto_name, hexpand=True)
         self.entry.connect("changed", lambda *_: self.set_saved(None))
-        suffix = Gtk.Label(label=".png", css_classes=["dim-label"])
+        self.suffix = Gtk.Label(label=window.image_suffix, css_classes=["dim-label"])
         entry_box = Gtk.Box(spacing=6)
         entry_box.append(self.entry)
-        entry_box.append(suffix)
+        entry_box.append(self.suffix)
         self.status = Gtk.Label(xalign=0, wrap=True, css_classes=["caption"])
         info.append(name_label)
         info.append(entry_box)
@@ -463,6 +463,17 @@ class Window(Adw.ApplicationWindow):
         folder.mkdir(parents=True, exist_ok=True)
         Gtk.FileLauncher(file=Gio.File.new_for_path(str(folder))).launch(self, None, None)
 
+    @property
+    def image_suffix(self) -> str:
+        return pipeline.IMAGE_FORMATS.get(self.settings.image_format, ".png")
+
+    def on_image_format(self, *_):
+        self.settings.image_format = "jpg" if self.format_row.get_selected() == 1 else "png"
+        self.settings.save()
+        for row in self.rows:
+            row.suffix.set_label(self.image_suffix)
+            row.set_saved(None)
+
     def on_round_corners(self, *_):
         self.settings.round_corners = self.corners_row.get_active()
         self.settings.save()
@@ -610,9 +621,18 @@ class Window(Adw.ApplicationWindow):
         self._show_name_parts()
         group.add(self.name_row)
 
+        self.format_row = Adw.ComboRow(
+            title="Image Format",
+            subtitle="PNG is lossless; JPEG is compressed and smaller, as Cardmarket wants it",
+            model=Gtk.StringList.new(["PNG", "JPEG"]),
+            selected=1 if self.settings.image_format == "jpg" else 0,
+        )
+        self.format_row.connect("notify::selected", self.on_image_format)
+        group.add(self.format_row)
+
         self.corners_row = Adw.SwitchRow(
             title="Round Corners",
-            subtitle="Cut the corners round like the real card, transparent outside",
+            subtitle="Cut the corners round like the real card, transparent outside (white in JPEG)",
             active=self.settings.round_corners,
         )
         self.corners_row.connect("notify::active", self.on_round_corners)
@@ -946,7 +966,8 @@ class Window(Adw.ApplicationWindow):
             try:
                 folder = self.game_folder(row.result.game)
                 row.set_saved(pipeline.save_card(row.image, folder, row.stem,
-                                                 row.png_info()))
+                                                 row.png_info(),
+                                                 self.settings.image_format))
                 saved += 1
             except OSError as err:
                 logger.error("Saving %s failed: %s", row.stem, err)

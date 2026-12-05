@@ -177,7 +177,7 @@ class CardPreview(Adw.Dialog):
         self._texture = to_texture(row.image)
         self._paintable = ZoomedTexture(self._texture)
         self.picture.set_paintable(self._paintable)
-        self.title.set_title(f"{row.stem}.png")
+        self.title.set_title(f"{row.stem}{row.window.image_suffix}")
         h, w = row.image.shape[:2]
         details = [f"{w} × {h} px"]
         if row.result.message:

@@ -233,15 +233,29 @@ def keep_recent_scan(image: np.ndarray, stem: str) -> Path:
     return path
 
 
-def save_card(image: np.ndarray, folder: Path, stem: str, info: dict | None = None) -> Path:
-    """Save as PNG; `info` (see pngmeta) is written into the file."""
+IMAGE_FORMATS = {"png": ".png", "jpg": ".jpg"}
+JPEG_QUALITY = 95
+
+
+def save_card(image: np.ndarray, folder: Path, stem: str, info: dict | None = None,
+              image_format: str = "png") -> Path:
+    """Save as PNG (lossless) or JPEG (smaller; what Cardmarket takes); `info`
+    (see pngmeta) is written into the file."""
     folder.mkdir(parents=True, exist_ok=True)
-    path = unique_path(folder, stem)
-    ok, data = cv2.imencode(".png", image)
+    suffix = IMAGE_FORMATS.get(image_format, ".png")
+    path = unique_path(folder, stem, suffix)
+    if suffix == ".jpg":
+        if image.ndim == 3 and image.shape[2] == 4:
+            # JPEG has no transparency: round corners go on white.
+            alpha = image[..., 3:].astype(np.float32) / 255
+            image = (image[..., :3] * alpha + 255 * (1 - alpha)).round().astype(np.uint8)
+        ok, data = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
+    else:
+        ok, data = cv2.imencode(".png", image)
     if not ok:
         raise OSError(f"Could not encode {path.name}")
-    png = data.tobytes()
+    encoded = data.tobytes()
     if info:
-        png = pngmeta.add_card_info(png, info)
-    path.write_bytes(png)  # handles non-ASCII paths, unlike cv2.imwrite
+        encoded = pngmeta.add_card_info(encoded, info)
+    path.write_bytes(encoded)  # handles non-ASCII paths, unlike cv2.imwrite
     return path

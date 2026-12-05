@@ -35,14 +35,16 @@ selling.
   Every name can still be edited before saving.
 - Click a card for a large preview: zoom with the mouse wheel, drag to move,
   arrow keys for the next card.
+- Save as **PNG** (lossless, the default) or **JPEG** (compressed, about a fifth of the
+  size; Cardmarket takes only JPEG).
 - Round corners: cards are cut out with the rounded corners of the real card (Pokémon
-  3.2 mm, Yu-Gi-Oh! 1.5 mm) and saved as PNG with transparent corners. Can be turned off.
+  3.2 mm, Yu-Gi-Oh! 1.5 mm), transparent outside (white in a JPEG). Can be turned off.
 - Rotate a card by 180° or remove it before saving.
 - Each game gets its own folder in the folder you save to (`TCGScanner/yugioh`,
   `TCGScanner/pokemon`), made when its first card is saved, so choosing a game by
   mistake leaves no empty folder behind.
-- Every saved PNG carries the card's details (game, set number, name, set, rarity,
-  language, 1st edition) inside the file. Opening such a PNG with the open button names
+- Every saved card carries its details (game, set number, name, set, rarity,
+  language, 1st edition) inside the file, PNG or JPEG. Opening such a file with the open button names
   the card at once, without reading it again and without internet. The format is
   described in [`tcgscanner/pngmeta.py`](tcgscanner/pngmeta.py).
 - Optionally keep every raw scan next to your cards.
@@ -50,7 +52,7 @@ selling.
 
 The Scan tab only holds what a scan needs: the scanner, the card game and the cards.
 Everything that stays the same from scan to scan (resolution, colours, save folder,
-file name, round corners, collection, raw scans, prices, set lists, offline mode, update
+file name, image format, round corners, collection, raw scans, prices, set lists, offline mode, update
 check) is in the app menu (☰)
 → **Preferences** (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
 

@@ -36,3 +36,27 @@ def test_plain_png_and_garbage():
     assert pngmeta.card_info(b"not a png") is None
     assert CardResult.from_png_info(np.zeros((4, 4, 3), np.uint8),
                                     {"game": "magic", "code": "X-1"}) is None
+
+
+def test_jpeg_for_cardmarket(tmp_path):
+    image = np.full((86, 59, 4), (40, 90, 160, 255), np.uint8)
+    image[:3, :3, 3] = 0  # a round corner
+    info = CardInfo("Kashtira Riseheart", "PHHY-DE006", rarity="Ultra Rare", language="de")
+    result = CardResult(image=image[:, :, :3], info=info, game=GAMES["yugioh"])
+    path = save_card(image, tmp_path, "card", result.png_info(), "jpg")
+
+    assert path.name == "card.jpg"
+    data = path.read_bytes()
+    decoded = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_UNCHANGED)
+    assert decoded.shape == (86, 59, 3)  # no transparency in JPEG …
+    assert decoded[0, 0].min() > 230  # … so the corners are white
+    assert abs(int(decoded[40, 30, 2]) - 160) < 8
+    stored = pngmeta.card_info(data)
+    assert stored["code"] == "PHHY-DE006" and stored["rarity"] == "Ultra Rare"
+    assert CardResult.from_png_info(decoded, stored).info.name == "Kashtira Riseheart"
+
+
+def test_plain_jpeg():
+    ok, data = cv2.imencode(".jpg", np.zeros((8, 8, 3), np.uint8))
+    assert pngmeta.card_info(data.tobytes()) is None
+    assert pngmeta.card_info(b"\xff\xd8\xff") is None
