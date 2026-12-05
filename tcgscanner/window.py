@@ -15,7 +15,7 @@ import time
 from . import APP_NAME, binder, collection, enhance, ocr, pipeline, scanner, updates
 from .games import GAMES
 from .games.base import FILENAME_PARTS
-from .settings import Settings
+from .settings import Settings, base_folder, game_folder
 
 logger = logging.getLogger(__name__)
 RESOLUTIONS = [300, 600, 1200]
@@ -402,8 +402,12 @@ class Window(Adw.ApplicationWindow):
         for row in self.rows:
             row.show_quantity(self.settings.add_to_collection)
 
+    def game_folder(self, game=None) -> Path:
+        """The folder of a game's cards (not created here)."""
+        return game_folder(self.settings.folder, (game or self.game).id)
+
     def collection_path(self, game=None) -> Path:
-        return collection.path_for(self.settings.folder, (game or self.game).id)
+        return collection.path_for(self.game_folder(game), (game or self.game).id)
 
     def on_open_collection(self, *_):
         path = self.collection_path()
@@ -485,12 +489,14 @@ class Window(Adw.ApplicationWindow):
 
     def _build_save_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title="Saving")
-        self.folder_row = Adw.ActionRow(title="Save to", subtitle=self.settings.folder,
-                                        subtitle_selectable=True)
+        self.folder_row = Adw.ActionRow(title="Save to", subtitle_selectable=True,
+                                        tooltip_text="Each game gets its own folder in here, "
+                                                     "made when its first card is saved")
         choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
         choose.connect("clicked", self.on_choose_folder)
         self.folder_row.add_suffix(choose)
         group.add(self.folder_row)
+        self._show_folder()
 
         # File name: one row per part, each with a check box and up / down
         # buttons. The rows are fixed slots that show the parts in their order.
@@ -625,6 +631,7 @@ class Window(Adw.ApplicationWindow):
     def on_game_changed(self, *_):
         self.settings.game = self.game.id
         self.settings.save()
+        self._show_folder()
         if hasattr(self, "binder"):
             self.binder.select_game(self.game)
 
@@ -708,7 +715,7 @@ class Window(Adw.ApplicationWindow):
         if not 0 <= index < len(self.scanners):
             return
         name, dpi = self.scanners[index].name, self.settings.dpi
-        keep_raw, folder = self.settings.keep_raw, Path(self.settings.folder) / "raw"
+        keep_raw, folder = self.settings.keep_raw, self.game_folder() / "raw"
 
         def work():
             image = scanner.scan(name, dpi)
@@ -822,17 +829,22 @@ class Window(Adw.ApplicationWindow):
             folder = dialog.select_folder_finish(task)
         except GLib.Error:
             return
-        self.settings.folder = folder.get_path()
+        self.settings.folder = base_folder(folder.get_path())
         self.settings.save()
-        self.folder_row.set_subtitle(self.settings.folder)
+        self._show_folder()
+
+    def _show_folder(self):
+        if hasattr(self, "folder_row"):
+            self.folder_row.set_subtitle(str(self.game_folder()))
 
     def on_save_all(self, *_):
-        folder = Path(self.settings.folder)
+        folder = self.game_folder()
         saved, errors = 0, []
         for row in self.rows:
             if row.saved_path:
                 continue
             try:
+                folder = self.game_folder(row.result.game)
                 row.set_saved(pipeline.save_card(row.image, folder, row.stem))
                 saved += 1
             except OSError as err:
@@ -921,7 +933,10 @@ class Window(Adw.ApplicationWindow):
         self.run_in_thread(work, finished)
 
     def on_open_folder(self, *_):
-        folder = Gio.File.new_for_path(self.settings.folder)
+        folder = self.game_folder()
+        if not folder.is_dir():
+            folder = Path(self.settings.folder)
+        folder = Gio.File.new_for_path(str(folder))
         Gtk.FileLauncher(file=folder).launch(self, None, None)
 
     def do_close_request(self):

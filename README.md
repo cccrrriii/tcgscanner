@@ -38,11 +38,14 @@ selling.
 - Round corners: cards are cut out with the rounded corners of the real card (Pokémon
   3.2 mm, Yu-Gi-Oh! 1.5 mm) and saved as PNG with transparent corners. Can be turned off.
 - Rotate a card by 180° or remove it before saving.
+- Each game gets its own folder in the folder you save to (`TCGScanner/yugioh`,
+  `TCGScanner/pokemon`), made when its first card is saved, so choosing a game by
+  mistake leaves no empty folder behind.
 - Optionally keep every raw scan next to your cards.
 - Tells you when a new version is available (once a day, can be turned off).
 
 **Collection**
-- Saved cards are added to an Excel workbook per game in the save folder
+- Saved cards are added to an Excel workbook per game in that game's folder
   (`collection-yugioh.xlsx`, `collection-pokemon.xlsx`): set number, name in the card's
   language and in English, set, rarity, language, 1st edition, quantity, Cardmarket price
   with its date, value, a Cardmarket link and a link to the card's image.

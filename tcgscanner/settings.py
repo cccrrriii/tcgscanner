@@ -35,6 +35,24 @@ def _clean_parts(parts) -> list:
     return clean
 
 
+def base_folder(folder: str) -> str:
+    """Cards go into a folder per game below the chosen folder. A chosen
+    folder that is itself a game's folder ("…/TCGScanner/yugioh") means its
+    parent: that is where the game folders are."""
+    from .games import GAMES
+
+    path = Path(folder)
+    if path.name.lower() in GAMES and path.parent != path:
+        return str(path.parent)
+    return folder
+
+
+def game_folder(folder: str, game_id: str) -> Path:
+    """Where a game's cards, raw scans and collection go. Created only when
+    something is saved there, so choosing a game by mistake leaves nothing behind."""
+    return Path(folder) / game_id
+
+
 @dataclass
 class Settings:
     scanner: str = ""
@@ -60,7 +78,7 @@ class Settings:
             data = {}
         names = {f.name for f in fields(cls)}
         settings = cls(**{k: v for k, v in data.items() if k in names})
-        settings.folder = settings.folder or default_folder()
+        settings.folder = base_folder(settings.folder or default_folder())
         settings.filename_parts = _clean_parts(settings.filename_parts)
         return settings
 

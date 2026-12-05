@@ -791,7 +791,7 @@ class BinderView(Gtk.Box):
 
     @property
     def path(self) -> Path:
-        return collection.path_for(self.window.settings.folder, self.game.id)
+        return self.window.collection_path(self.game)
 
     def reload(self, force: bool = False):
         """Read the collection again if the workbook changed (in a thread)."""
