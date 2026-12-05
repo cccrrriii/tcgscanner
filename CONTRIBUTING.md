@@ -57,7 +57,20 @@ See [How it works](README.md#how-it-works). Card games live in `tcgscanner/games
   why. CI must be green: unit tests, data file validation, Flatpak build and the self-test
   inside the Flatpak.
 - **Versions:** don't bump the version in a pull request; that happens when a release is
-  made (see [Making a release](README.md#making-a-release)).
+  made (see [Releases](#releases)).
+
+### Releases
+
+Changes are collected on `main` and released together, not one release per change:
+
+- Pull requests go to `main` without a version bump and without release notes.
+- Every push to `main` builds a Flatpak (Actions → Flatpak → artifact
+  `tcgscanner-x86_64`): use it to test changes before a release.
+- A release is made when enough has come together. Then one pull request sets the version
+  and writes the release notes in the metainfo file from the commits since the last tag
+  (`git log --oneline v0.7.0..main`), and the tag is pushed after merging (see
+  [Making a release](README.md#making-a-release)).
+- Only a serious bug (crash, wrong files saved) gets a quick bugfix release (e.g. 0.7.1).
 
 ### AI-assisted contributions
 
