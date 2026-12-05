@@ -140,3 +140,21 @@ def test_price_without_card_id_looks_the_card_up(fake_tcgdex):
 
     info = CardInfo("Lepumentas", "OBF 095/197")
     assert POKEMON.price(info).value == pytest.approx(0.04)
+
+
+def test_set_list(fake_tcgdex):
+    cards = POKEMON.set_list("OBF 094/197", "de", "sv03-094")
+    assert [(c.number, c.name, c.code) for c in cards] == [
+        ("094", "Puppance", "OBF 094/197"), ("095", "Lepumentas", "OBF 095/197")]
+    assert all(c.main for c in cards)
+    assert POKEMON.number("OBF 094/197") == "094"
+
+
+def test_set_list_marks_secret_rares(fake_tcgdex, monkeypatch):
+    detail = set_detail("en", {"094": "Baltoy", "230": "Energy"})
+    detail["cards"][0]["image"] = "https://assets.tcgdex.net/en/sv/sv03/094"
+    monkeypatch.setattr(http, "get_json", lambda url, params, min_interval=0.1,
+                        max_age=None: detail)
+    cards = POKEMON.set_list("OBF 094/197", "en", "sv03-094")
+    assert [c.main for c in cards] == [True, False]
+    assert cards[0].image.endswith("/094/low.png") and cards[1].image == ""

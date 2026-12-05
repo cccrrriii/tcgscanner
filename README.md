@@ -74,6 +74,12 @@ selling.
 - Click a card for everything about it: change quantity, condition, variant, storage,
   for trade and notes (saved into the workbook), open it on Cardmarket, show the image
   file or remove the card from the collection.
+- **Show Missing**: in a set, every card has its own pocket by its number, as in a
+  binder sorted by set number; the cards you don't have are shown in grey (Pokémon with
+  the official picture, Yu-Gi-Oh! with name and number). The sidebar shows how many cards
+  of each set you have, and a ★ when the set is complete (secret rares beyond the
+  set's official count don't count). Set lists come from Yugipedia and TCGdex and are
+  kept for a week.
 - **Update Prices** (the button next to the sorting) fetches today's prices for the cards
   shown.
 - Changes you make to the workbook in Excel or LibreOffice show up when you come back to
@@ -207,8 +213,9 @@ Writing the support for a game yourself? See [Adding a card game](#adding-a-card
 
 ## Privacy
 
-TCG Scanner only goes online to look up cards and their prices (Yugipedia and
-YGOPRODeck for Yu-Gi-Oh!, TCGdex for Pokémon: the set number or card name is sent) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
+TCG Scanner only goes online to look up cards, their prices and the card lists of your
+sets (Yugipedia and YGOPRODeck for Yu-Gi-Oh!, TCGdex for Pokémon: the set number or card
+name is sent; pictures of missing Pokémon cards come from TCGdex) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
 for the latest version. Scans never leave your computer unless you attach them to an
 issue yourself.
 

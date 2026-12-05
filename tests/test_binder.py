@@ -58,3 +58,34 @@ def test_card_rect_keeps_the_aspect():
     assert rect.get_width() == pytest.approx(90)
     assert rect.get_height() == pytest.approx(90 * 88 / 63)
     assert rect.get_x() == pytest.approx(5)
+
+
+from tcgscanner.games import GAMES
+from tcgscanner.games.base import SetCard
+
+YUGIOH, POKEMON = GAMES["yugioh"], GAMES["pokemon"]
+SET = [SetCard(f"{n:03d}", f"AMDE-DE{n:03d}", f"Card {n}") for n in range(1, 6)]
+
+
+def test_with_missing_keeps_every_card_in_its_pocket():
+    owned = [card("AMDE-DE004", "Four", quantity=2), card("AMDE-DE002", "Two"),
+             card("AMDE-DE002", "Two (other rarity)")]
+    pockets = binder.with_missing(YUGIOH, owned, SET, "Set")
+    assert [p.code for p in pockets] == ["AMDE-DE001", "AMDE-DE002", "AMDE-DE003",
+                                         "AMDE-DE004", "AMDE-DE005", "AMDE-DE002"]
+    assert [binder.missing(p) for p in pockets] == [True, False, True, False, True, False]
+    assert pockets[0].name == "Card 1" and pockets[0].set == "Set"
+
+
+def test_set_progress_and_completion():
+    assert binder.set_progress(YUGIOH, [card("AMDE-DE001")], SET) == (1, 5)
+    everything = [card(c.code) for c in SET]
+    assert binder.set_progress(YUGIOH, everything, SET) == (5, 5)
+
+
+def test_pokemon_numbers_and_secret_rares():
+    cards = [SetCard("094", "OBF 094/197", "Puppance"),
+             SetCard("230", "OBF 230/197", "Energy", main=False)]
+    owned = [card("94/197")]  # older codes have no leading zeros
+    assert binder.set_progress(POKEMON, owned, cards) == (1, 1)
+    assert not binder.missing(binder.with_missing(POKEMON, owned, cards, "OBF")[0])

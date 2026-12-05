@@ -85,3 +85,27 @@ def _fetch(full: str, cached: Path, min_interval: float):
     logger.debug("GET %s -> OK", full)
     cached.write_text(json.dumps({"body": body}), "utf-8")
     return body
+
+
+def get_bytes(url: str) -> bytes | None:
+    """GET a file such as a card picture, cached on disk for good.
+
+    Returns None if the server does not have it; raises OSError when offline.
+    """
+    folder = cache_dir().parent / "files"
+    folder.mkdir(parents=True, exist_ok=True)
+    cached = folder / hashlib.sha256(url.encode()).hexdigest()
+    if cached.exists():
+        return cached.read_bytes()
+    request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            body = response.read()
+    except urllib.error.HTTPError as err:
+        if err.code in (400, 403, 404):
+            return None
+        raise
+    temporary = cached.with_suffix(".part")
+    temporary.write_bytes(body)
+    temporary.replace(cached)
+    return body

@@ -156,7 +156,7 @@ def test_german_name_from_yugipedia_when_ygoprodeck_has_none(monkeypatch):
 
 
 def test_lookup_without_yugipedia(monkeypatch):
-    def offline_wiki(url, params, min_interval=0.1):
+    def offline_wiki(url, params, min_interval=0.1, max_age=None):
         if "yugipedia" in url:
             raise OSError("network down")
         return fake_api({("cardsetsinfo.php", (("setcode", "LOB-EN001"),)): BEWD})(url, params)
@@ -193,3 +193,31 @@ def test_price_and_market_url(monkeypatch):
     assert YGO.price(info).value == pytest.approx(0.15)
     assert YGO.market_url(info).endswith("YuGiOh/Products/Search?searchString=Expurrely+Noir")
     assert YGO.price(CardInfo("Unknown", "X-001", english_name="Unknown")) is None
+
+
+def wiki_row(number, english, german, rarity):
+    return {"printouts": {"Card number": [number],
+                          "Set contains": [{"fulltext": english}],
+                          "Name": [german] if german else [],
+                          "Rarity": [{"fulltext": rarity}]}}
+
+
+def test_set_list(monkeypatch):
+    rows = {
+        "a": wiki_row("AMDE-DE002", "Purrely (card)", "", "Common"),
+        "b": wiki_row("AMDE-DE001", "Rescue-ACE Impulse", "Rettungs-ASS Impuls", "Super Rare"),
+        "c": wiki_row("AMDE-DE001", "Rescue-ACE Impulse", "Rettungs-ASS Impuls", "Super Rare"),
+        "d": wiki_row("AMDE-DE0010", "Not a card number", "", ""),
+    }
+
+    def get_json(url, params, min_interval=0.1, max_age=None):
+        assert "[[Card number::~AMDE-DE*]]" in params["query"]
+        assert "German name" in params["query"] and max_age
+        return {"query": {"results": rows}}
+
+    monkeypatch.setattr(http, "get_json", get_json)
+    cards = YGO.set_list("AMDE-DE041", "de")
+    assert [(c.number, c.name, c.rarity) for c in cards] == [
+        ("001", "Rettungs-ASS Impuls", "Super Rare"), ("002", "Purrely", "Common")]
+    assert cards[0].code == "AMDE-DE001" and all(c.main for c in cards)
+    assert YGO.number("AMDE-DE041") == "041"

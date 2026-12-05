@@ -22,7 +22,7 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import PRICE_AGE, CardGame, CardInfo, Foil, Price
+from .base import PRICE_AGE, CardGame, CardInfo, Foil, Price, SetCard
 
 API = "https://api.tcgdex.net/v2"
 logger = logging.getLogger(__name__)
@@ -294,6 +294,40 @@ class Pokemon(CardGame):
                              "Cardmarket via TCGdex")
         return None
 
+    def number(self, code: str) -> str:
+        parts = parse_code(code)
+        return parts[1] if parts else ""
+
+    def set_list(self, code: str, language: str, card_id: str = "",
+                 max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
+        if not card_id:  # e.g. a row typed into the workbook: find the card first
+            found = self.lookup(code)
+            card_id = found.card_id if found else ""
+            language = found.language if found else language
+        if "-" not in card_id:
+            return []
+        set_id = card_id.rsplit("-", 1)[0]
+        language = language if language in LANGUAGES else "en"
+        detail = self._set(set_id, language, max_age) or self._set(set_id, "en", max_age)
+        if not detail:
+            return []
+        abbreviation = ((self._set(set_id, "en", max_age).get("abbreviation") or {})
+                        .get("official", ""))
+        official = (detail.get("cardCount") or {}).get("official") or 0
+        cards = []
+        for card in detail.get("cards", []):
+            number = str(card.get("localId", ""))
+            if not number:
+                continue
+            image = card.get("image") or ""
+            cards.append(SetCard(
+                number=number,
+                code=format_code(abbreviation, number, str(official or "?")),
+                name=card.get("name", ""),
+                image=f"{image}/low.png" if image else "",
+                main=not official or (number.isdigit() and int(number) <= official)))
+        return cards
+
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         if rarity in FULL_ART:
             return [Foil(sparkle=True)]
@@ -326,9 +360,9 @@ class Pokemon(CardGame):
                 return matching
         return sets
 
-    def _set(self, set_id: str, language: str) -> dict:
+    def _set(self, set_id: str, language: str, max_age: float | None = SET_LIST_AGE) -> dict:
         try:
-            return http.get_json(f"{API}/{language}/sets/{set_id}", {}, max_age=SET_LIST_AGE)
+            return http.get_json(f"{API}/{language}/sets/{set_id}", {}, max_age=max_age)
         except http.NotFound:
             return {}
 
