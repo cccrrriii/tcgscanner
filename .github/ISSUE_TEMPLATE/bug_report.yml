@@ -24,7 +24,7 @@ body:
     id: game
     attributes:
       label: Card game
-      options: ["Yu-Gi-Oh!", "Other"]
+      options: ["Yu-Gi-Oh!", "Pokémon", "Other"]
   - type: textarea
     id: debug
     attributes:

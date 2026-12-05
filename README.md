@@ -19,10 +19,11 @@ selling.
 - Resolution: 300, 600 or 1200 dpi.
 
 **Card recognition**
-- Reads the set number printed on the card (e.g. `AMDE-DE022`) with Tesseract OCR,
-  also on foil and holo frames and on upside-down cards.
+- Reads the number printed on the card with Tesseract OCR (Yu-Gi-Oh!: the set number,
+  e.g. `AMDE-DE022`; Pokémon: the set abbreviation and collector number, e.g.
+  `OBF 094/197`), also on foil and holo frames and on upside-down cards.
 - Looks the card up online: name **in the card's own language** (German, French,
-  Italian, Portuguese, Spanish or English), set and rarity.
+  Italian, Spanish or English; Yu-Gi-Oh! also Portuguese), set and rarity.
 - Knows when one set number was printed in several rarities (e.g. Ultra Rare and
   Collector's Rare) and lets you pick the right one per card.
 
@@ -38,7 +39,7 @@ selling.
 - Optionally keep every raw scan next to your cards.
 - Tells you when a new version is available (once a day, can be turned off).
 
-Supported games: **Yu-Gi-Oh!** More games are planned, and you can help:
+Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
 
 ## Install
@@ -159,15 +160,15 @@ recognition is developed and tested with them.
    Without this "right answer" the recognition cannot be checked.
 
 Small crops of these scans (for example the set number area) may be added to the
-repository as test images, as already done for Yu-Gi-Oh!; the issue form asks for your
+repository as test images, as already done for Yu-Gi-Oh! and Pokémon; the issue form asks for your
 permission. Only scan cards you own and leave out anything personal.
 
 Writing the support for a game yourself? See [Adding a card game](#adding-a-card-game).
 
 ## Privacy
 
-TCG Scanner only goes online to look up cards (Yugipedia, YGOPRODeck: the set number
-is sent) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
+TCG Scanner only goes online to look up cards (Yugipedia and YGOPRODeck for Yu-Gi-Oh!,
+TCGdex for Pokémon: the set number is sent) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
 for the latest version. Scans never leave your computer unless you attach them to an
 issue yourself.
 
@@ -190,8 +191,14 @@ Bug reports, scans of other card games and code are all welcome: see
 
 Card data for Yu-Gi-Oh! comes from [Yugipedia](https://yugipedia.com), which lists every
 printing by its own number with the name in that language and its rarities.
-[YGOPRODeck](https://ygoprodeck.com/api-guide/) is the fallback. Answers are cached in
-`~/.cache/tcgscanner`.
+[YGOPRODeck](https://ygoprodeck.com/api-guide/) is the fallback.
+
+Pokémon cards are looked up on [TCGdex](https://tcgdex.dev/). Since 2023 the set
+abbreviation (e.g. `OBF`) is printed next to the collector number; on older cards only
+the number and the set size are printed (`25/185`), so the card name read from the top
+of the card picks the set and the language.
+
+Answers are cached in `~/.cache/tcgscanner`.
 
 ### Adding a card game
 
@@ -203,9 +210,9 @@ Subclass `CardGame` in `tcgscanner/games/base.py` and register an instance in
 - `lookup(code)`: return a `CardInfo` from an online database,
 - `rarities`: the rarities offered when the database does not know them.
 
-Likely data sources: [Scryfall](https://scryfall.com/docs/api) for Magic (set code and
-collector number at the bottom left) and [TCGdex](https://tcgdex.dev/) for Pokémon.
-Pull requests are welcome.
+`tcgscanner/games/pokemon.py` is a compact example. A likely data source for Magic is
+[Scryfall](https://scryfall.com/docs/api) (set code and collector number at the bottom
+left). Pull requests are welcome.
 
 ## Publishing on Flathub
 
@@ -223,6 +230,7 @@ scanner and real cards. If something looks wrong, please open an issue.
 
 ## License
 
-GPL-3.0-or-later. Card data is provided by Yugipedia (CC BY-SA 4.0) and YGOPRODeck.
-This project is not affiliated with Konami, Yugipedia or YGOPRODeck.
-Yu-Gi-Oh! is a trademark of Konami.
+GPL-3.0-or-later. Card data is provided by Yugipedia (CC BY-SA 4.0), YGOPRODeck and
+TCGdex. This project is not affiliated with Konami, The Pokémon Company, Nintendo,
+Yugipedia, YGOPRODeck or TCGdex. Yu-Gi-Oh! is a trademark of Konami; Pokémon is a
+trademark of Nintendo, Creatures and GAME FREAK.

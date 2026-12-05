@@ -47,8 +47,9 @@ class Application(Adw.Application):
             debug_info_filename="tcgscanner-debug-info.txt",
             comments="Scan trading cards: every card is found, cut out, recognised "
             "and saved as an image named after the card.\n\n"
-            "Card data: Yugipedia (CC BY-SA 4.0) and YGOPRODeck. "
-            "This app is not affiliated with Konami, Yugipedia or YGOPRODeck.",
+            "Card data: Yugipedia (CC BY-SA 4.0), YGOPRODeck and TCGdex. "
+            "This app is not affiliated with Konami, The Pokémon Company, Yugipedia, "
+            "YGOPRODeck or TCGdex.",
         )
         about.present(self.get_active_window())
 

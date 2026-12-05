@@ -24,8 +24,9 @@
       <li>Works with scanners supported by SANE, or with image files you already have</li>
     </ul>
     <p>
-      Yu-Gi-Oh! is supported, with card data from Yugipedia and YGOPRODeck. More card games are planned.
-      This app is not affiliated with Konami, Yugipedia or YGOPRODeck.
+      Yu-Gi-Oh! (card data from Yugipedia and YGOPRODeck) and Pokémon (card data from TCGdex)
+      are supported. More card games are planned. This app is not affiliated with Konami,
+      The Pokémon Company, Yugipedia, YGOPRODeck or TCGdex.
     </p>
   </description>
 
@@ -64,6 +65,7 @@
     <keyword>scanner</keyword>
     <keyword>trading cards</keyword>
     <keyword>Yu-Gi-Oh</keyword>
+    <keyword>Pokémon</keyword>
   </keywords>
   <categories>
     <category>Graphics</category>
@@ -71,6 +73,16 @@
   </categories>
 
   <releases>
+    <release version="0.7.0" date="2026-12-05">
+      <description>
+        <p>Pokémon support.</p>
+        <ul>
+          <li>Pokémon cards are recognised by their set abbreviation and collector number, with name, set and rarity from TCGdex</li>
+          <li>Card names in the card's language (German, French, Italian, Spanish, English)</li>
+          <li>Older Pokémon cards without a set abbreviation are recognised by their number and name</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-04">
       <description>
         <p>First public release.</p>
