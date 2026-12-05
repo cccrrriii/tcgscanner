@@ -12,10 +12,11 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import APP_NAME, binder, collection, enhance, ocr, pipeline, scanner, updates
-from .games import GAMES
+from . import (APP_NAME, binder, collection, decks, enhance, ocr, pipeline, pngmeta, scanner,
+               updates)
+from .games import GAMES, http
 from .games.base import FILENAME_PARTS
-from .settings import Settings
+from .settings import Settings, base_folder, game_folder
 
 logger = logging.getLogger(__name__)
 RESOLUTIONS = [300, 600, 1200]
@@ -173,6 +174,10 @@ class CardRow(Adw.PreferencesRow):
         for widget in getattr(self, "quantity_widgets", []):
             widget.set_visible(visible)
 
+    def png_info(self) -> dict | None:
+        """The card's information for the saved PNG, with the user's choices."""
+        return self.result.png_info()
+
     def collection_card(self) -> collection.Card | None:
         quantity = int(self.quantity.get_value()) if hasattr(self, "quantity") else 1
         return self.result.collection_card(quantity, self.saved_path)
@@ -231,6 +236,7 @@ class Window(Adw.ApplicationWindow):
         super().__init__(title=APP_NAME, default_width=980, default_height=860,
                          width_request=360, height_request=420, **kwargs)
         self.settings = Settings.load()
+        http.offline = self.settings.offline
         self.scanners: list[scanner.Scanner] = []
         self.rows: list[CardRow] = []
         self.owned: dict[str, dict] = {}  # game id -> collection quantities by card
@@ -250,6 +256,7 @@ class Window(Adw.ApplicationWindow):
         header.pack_start(self.scan_buttons)
         menu = Gio.Menu()
         section = Gio.Menu()
+        section.append("Preferences", "win.preferences")
         section.append("Report a Problem", "app.report")
         section.append("About TCG Scanner", "app.about")
         menu.append_section(None, section)
@@ -261,9 +268,11 @@ class Window(Adw.ApplicationWindow):
         self.title = Gtk.Label(css_classes=["dim-label"], ellipsize=3, max_width_chars=30)
         header.pack_end(self.title)
 
+        # The scan page holds what a scan needs; everything that stays the same
+        # from scan to scan is in the preferences (main menu).
         page = Adw.PreferencesPage()
         page.add(self._build_settings_group())
-        page.add(self._build_save_group())
+        self.preferences = self._build_preferences()
         self.cards_group = Adw.PreferencesGroup(title="Cards")
         self.placeholder = Adw.ActionRow(title="No cards yet", subtitle=TIPS)
         self.placeholder.add_prefix(Gtk.Image(icon_name="scanner-symbolic", pixel_size=32))
@@ -274,16 +283,18 @@ class Window(Adw.ApplicationWindow):
                                   css_classes=["suggested-action"]))
         self.cards_group.set_header_suffix(buttons)
         page.add(self.cards_group)
-        if updates.allowed():
-            page.add(self._build_app_group())
 
         binder.install_css(self.get_display())
         self.binder = binder.BinderView(self)
         self.stack.add_titled_with_icon(page, "scan", "Scan", "scanner-symbolic")
         self.stack.add_titled_with_icon(self.binder, "cards", "Cards",
                                         "view-grid-symbolic")
+        self.decks = decks.DeckView(self)
+        self.stack.add_titled_with_icon(self.decks, "decks", "Decks",
+                                        "view-list-bullet-symbolic")
         self.stack.connect("notify::visible-child-name", self.on_tab_changed)
         self.binder.select_game(self.game)
+        self.decks.select_game(self.game)
         self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
@@ -297,9 +308,16 @@ class Window(Adw.ApplicationWindow):
         self.add_breakpoint(wide)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 700sp"))
         narrow.add_setter(self.binder, "narrow", True)
+        narrow.add_setter(self.decks, "narrow", True)
+        narrow.add_setter(self.decks, "compact", True)
         narrow.add_setter(header, "show-title", False)
         narrow.add_setter(switcher_bar, "reveal", True)
         self.add_breakpoint(narrow)
+        # Decks: deck and search side by side, but no room for the deck list
+        compact = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(
+            "max-width: 1050sp and min-width: 701sp"))
+        compact.add_setter(self.decks, "compact", True)
+        self.add_breakpoint(compact)
 
         self._update_actions()
         if not ocr.available():
@@ -315,7 +333,8 @@ class Window(Adw.ApplicationWindow):
                                ("clear", self.on_clear),
                                ("open-collection", self.on_open_collection),
                                ("retry-collection", self.on_retry_collection),
-                               ("show-cards", self.on_show_cards)):
+                               ("show-cards", self.on_show_cards),
+                               ("preferences", lambda *_: self.preferences.present(self))):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
@@ -325,16 +344,71 @@ class Window(Adw.ApplicationWindow):
                          .launch(self, None, None))
         self.add_action(download)
 
-    def _build_app_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title="App")
-        self.updates_row = Adw.SwitchRow(
-            title="Check for Updates",
-            subtitle="Once a day, ask GitHub whether a newer version is available",
-            active=self.settings.check_updates,
+    def _build_online_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(
+            title="Online",
+            description="Card names and sets are looked up online. Card images and "
+                        "your collection never leave this computer.")
+        self.offline_row = Adw.SwitchRow(
+            title="Offline Mode",
+            subtitle="Send nothing to the internet. Answers fetched before are still "
+                     "used; other cards need their name typed in",
+            active=self.settings.offline,
         )
-        self.updates_row.connect("notify::active", self.on_check_updates_changed)
-        group.add(self.updates_row)
+        self.offline_row.connect("notify::active", self.on_offline_changed)
+        group.add(self.offline_row)
+        self.prices_row = Adw.SwitchRow(
+            title="Prices",
+            subtitle="Look up Cardmarket prices for saved cards and show them",
+            active=self.settings.prices,
+        )
+        self.prices_row.connect("notify::active", self.on_prices_changed)
+        group.add(self.prices_row)
+        self.set_lists_row = Adw.SwitchRow(
+            title="Set Lists",
+            subtitle="Fetch every card of your sets for the Cards tab: missing cards, "
+                     "progress and the ★ for complete sets",
+            active=self.settings.set_lists,
+        )
+        self.set_lists_row.connect("notify::active", self.on_set_lists_changed)
+        group.add(self.set_lists_row)
+        self.updates_row = None
+        if updates.allowed():
+            self.updates_row = Adw.SwitchRow(
+                title="Check for Updates",
+                subtitle="Once a day, ask GitHub whether a newer version is available",
+                active=self.settings.check_updates,
+            )
+            self.updates_row.connect("notify::active", self.on_check_updates_changed)
+            group.add(self.updates_row)
+        self._show_offline()
         return group
+
+    def _show_offline(self):
+        # Offline, the switches for what would go online have no effect.
+        online = not self.settings.offline
+        for row in (self.prices_row, self.updates_row):
+            if row:
+                row.set_sensitive(online)
+
+    def on_offline_changed(self, *_):
+        self.settings.offline = http.offline = self.offline_row.get_active()
+        self.settings.save()
+        logger.info("Offline mode %s", "on" if self.settings.offline else "off")
+        self._show_offline()
+        self.binder.online_changed()
+        if not self.settings.offline:
+            self.check_for_updates()
+
+    def on_prices_changed(self, *_):
+        self.settings.prices = self.prices_row.get_active()
+        self.settings.save()
+        self.binder.online_changed()
+
+    def on_set_lists_changed(self, *_):
+        self.settings.set_lists = self.set_lists_row.get_active()
+        self.settings.save()
+        self.binder.online_changed()
 
     def on_check_updates_changed(self, *_):
         self.settings.check_updates = self.updates_row.get_active()
@@ -344,7 +418,7 @@ class Window(Adw.ApplicationWindow):
 
     def check_for_updates(self, force: bool = False):
         """Look for a newer release in the background, at most once a day."""
-        if not (updates.allowed() and self.settings.check_updates):
+        if not (updates.allowed() and self.settings.check_updates) or self.settings.offline:
             return
         if not force and time.time() - self.settings.last_update_check < updates.CHECK_INTERVAL:
             return
@@ -402,8 +476,12 @@ class Window(Adw.ApplicationWindow):
         for row in self.rows:
             row.show_quantity(self.settings.add_to_collection)
 
+    def game_folder(self, game=None) -> Path:
+        """The folder of a game's cards (not created here)."""
+        return game_folder(self.settings.folder, (game or self.game).id)
+
     def collection_path(self, game=None) -> Path:
-        return collection.path_for(self.settings.folder, (game or self.game).id)
+        return collection.path_for(self.game_folder(game), (game or self.game).id)
 
     def on_open_collection(self, *_):
         path = self.collection_path()
@@ -461,6 +539,19 @@ class Window(Adw.ApplicationWindow):
         self.game_row.connect("notify::selected", self.on_game_changed)
         group.add(self.game_row)
 
+        return group
+
+    def _build_preferences(self) -> Adw.PreferencesDialog:
+        dialog = Adw.PreferencesDialog(title="Preferences")
+        page = Adw.PreferencesPage(title="General", icon_name="emblem-system-symbolic")
+        page.add(self._build_quality_group())
+        page.add(self._build_save_group())
+        page.add(self._build_online_group())
+        dialog.add(page)
+        return dialog
+
+    def _build_quality_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Scanning")
         self.dpi_row = Adw.ComboRow(
             title="Resolution",
             subtitle="600 dpi is plenty for most uses",
@@ -485,12 +576,14 @@ class Window(Adw.ApplicationWindow):
 
     def _build_save_group(self) -> Adw.PreferencesGroup:
         group = Adw.PreferencesGroup(title="Saving")
-        self.folder_row = Adw.ActionRow(title="Save to", subtitle=self.settings.folder,
-                                        subtitle_selectable=True)
+        self.folder_row = Adw.ActionRow(title="Save to", subtitle_selectable=True,
+                                        tooltip_text="Each game gets its own folder in here, "
+                                                     "made when its first card is saved")
         choose = Gtk.Button(label="Choose…", valign=Gtk.Align.CENTER)
         choose.connect("clicked", self.on_choose_folder)
         self.folder_row.add_suffix(choose)
         group.add(self.folder_row)
+        self._show_folder()
 
         # File name: one row per part, each with a check box and up / down
         # buttons. The rows are fixed slots that show the parts in their order.
@@ -527,7 +620,7 @@ class Window(Adw.ApplicationWindow):
 
         self.collection_row = Adw.SwitchRow(
             title="Add to Collection",
-            subtitle="Saved cards go into an Excel file per game in the save folder",
+            subtitle="Saved cards go into an Excel file in the game's folder",
             active=self.settings.add_to_collection,
         )
         self.collection_row.connect("notify::active", self.on_add_to_collection)
@@ -625,17 +718,21 @@ class Window(Adw.ApplicationWindow):
     def on_game_changed(self, *_):
         self.settings.game = self.game.id
         self.settings.save()
-        if hasattr(self, "binder"):
+        self._show_folder()
+        if hasattr(self, "decks"):
             self.binder.select_game(self.game)
+            self.decks.select_game(self.game)
 
     def on_show_cards(self, *_):
         self.stack.set_visible_child_name("cards")
 
     def on_tab_changed(self, *_):
-        cards = self.stack.get_visible_child_name() == "cards"
-        self.scan_buttons.set_visible(not cards)
-        if cards:
+        tab = self.stack.get_visible_child_name()
+        self.scan_buttons.set_visible(tab == "scan")
+        if tab == "cards":
             self.binder.reload()
+        elif tab == "decks":
+            self.decks.reload()
 
     @property
     def enhance_strength(self) -> float:
@@ -708,7 +805,7 @@ class Window(Adw.ApplicationWindow):
         if not 0 <= index < len(self.scanners):
             return
         name, dpi = self.scanners[index].name, self.settings.dpi
-        keep_raw, folder = self.settings.keep_raw, Path(self.settings.folder) / "raw"
+        keep_raw, folder = self.settings.keep_raw, self.game_folder() / "raw"
 
         def work():
             image = scanner.scan(name, dpi)
@@ -750,7 +847,9 @@ class Window(Adw.ApplicationWindow):
                 image = cv2.imdecode(data, cv2.IMREAD_COLOR)
                 if image is None:
                     raise ValueError(f"Cannot read {Path(path).name}")
-                images.append(image)
+                # A card saved by this app knows what it is: no need to read it.
+                info = pngmeta.card_info(data.tobytes())
+                images.append((image, info) if info else image)
             return images
 
         self.set_busy(True, "Loading…")
@@ -773,6 +872,14 @@ class Window(Adw.ApplicationWindow):
             warnings, count = [], 0
             self._load_owned(game)
             for image in images:
+                if isinstance(image, tuple):
+                    result = pipeline.CardResult.from_png_info(*image)
+                    if result:
+                        logger.info("Opened saved card %s (%s)", result.code, result.info.name)
+                        count += 1
+                        progress(count, count, result)
+                        continue
+                    image = image[0]
                 GLib.idle_add(self.title.set_label, "Looking for cards…")
                 scan = pipeline.process(image, game, progress)
                 warnings += scan.warnings
@@ -822,18 +929,24 @@ class Window(Adw.ApplicationWindow):
             folder = dialog.select_folder_finish(task)
         except GLib.Error:
             return
-        self.settings.folder = folder.get_path()
+        self.settings.folder = base_folder(folder.get_path())
         self.settings.save()
-        self.folder_row.set_subtitle(self.settings.folder)
+        self._show_folder()
+
+    def _show_folder(self):
+        if hasattr(self, "folder_row"):
+            self.folder_row.set_subtitle(str(self.game_folder()))
 
     def on_save_all(self, *_):
-        folder = Path(self.settings.folder)
+        folder = self.game_folder()
         saved, errors = 0, []
         for row in self.rows:
             if row.saved_path:
                 continue
             try:
-                row.set_saved(pipeline.save_card(row.image, folder, row.stem))
+                folder = self.game_folder(row.result.game)
+                row.set_saved(pipeline.save_card(row.image, folder, row.stem,
+                                                 row.png_info()))
                 saved += 1
             except OSError as err:
                 logger.error("Saving %s failed: %s", row.stem, err)
@@ -861,11 +974,12 @@ class Window(Adw.ApplicationWindow):
             by_game: dict = {}
             for row, card in entries:
                 game = row.result.game
-                try:
-                    price = game.price(row.result.info)
-                except OSError as err:
-                    logger.warning("No price for %s: %s", card.code, err)
-                    price = None
+                price = None
+                if self.settings.prices and not self.settings.offline:
+                    try:
+                        price = game.price(row.result.info)
+                    except OSError as err:
+                        logger.warning("No price for %s: %s", card.code, err)
                 if price:
                     card.price, card.price_date = price.value, price.date
                 by_game.setdefault(game, []).append(card)
@@ -921,7 +1035,10 @@ class Window(Adw.ApplicationWindow):
         self.run_in_thread(work, finished)
 
     def on_open_folder(self, *_):
-        folder = Gio.File.new_for_path(self.settings.folder)
+        folder = self.game_folder()
+        if not folder.is_dir():
+            folder = Path(self.settings.folder)
+        folder = Gio.File.new_for_path(str(folder))
         Gtk.FileLauncher(file=folder).launch(self, None, None)
 
     def do_close_request(self):

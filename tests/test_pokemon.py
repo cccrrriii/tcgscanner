@@ -158,3 +158,27 @@ def test_set_list_marks_secret_rares(fake_tcgdex, monkeypatch):
     cards = POKEMON.set_list("OBF 094/197", "en", "sv03-094")
     assert [c.main for c in cards] == [True, False]
     assert cards[0].image.endswith("/094/low.png") and cards[1].image == ""
+
+
+def test_set_list_language_from_the_set_name(fake_tcgdex):
+    # A row without its language (or card id) still gets the German list:
+    # its set name is German.
+    for card_id in ("sv03-094", ""):
+        cards = POKEMON.set_list("OBF 094/197", "", card_id, set_name="Obsidian Flammen")
+        assert [c.name for c in cards] == ["Puppance", "Lepumentas"]
+    cards = POKEMON.set_list("OBF 094/197", "de", "sv03-094", set_name="Obsidian Flames")
+    assert [c.name for c in cards] == ["Baltoy", "Claydol"]
+
+
+def test_set_list_english_picture_stands_in(fake_tcgdex, monkeypatch):
+    english = set_detail("en", {"094": "Baltoy", "095": "Claydol"})
+    german = set_detail("de", {"094": "Puppance", "095": "Lepumentas"})
+    for card in english["cards"]:
+        card["image"] = f"https://assets.tcgdex.net/en/sv/sv03/{card['localId']}"
+    german["cards"][0]["image"] = "https://assets.tcgdex.net/de/sv/sv03/094"
+    details = {"en": english, "de": german}
+    monkeypatch.setattr(POKEMON, "_set", lambda set_id, language, max_age=None:
+                        details.get(language, {}))
+    cards = POKEMON.set_list("OBF 094/197", "de", "sv03-094")
+    assert [c.image for c in cards] == ["https://assets.tcgdex.net/de/sv/sv03/094/low.png",
+                                        "https://assets.tcgdex.net/en/sv/sv03/095/low.png"]

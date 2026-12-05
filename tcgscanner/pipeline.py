@@ -14,8 +14,8 @@ import numpy as np
 
 from .detect import find_cards
 from .enhance import enhance
-from . import collection
-from .games import CardGame, CardInfo
+from . import collection, pngmeta
+from .games import CardGame, CardInfo, http
 
 logger = logging.getLogger(__name__)
 # With rounded corners, this much of the card's edge is cut off too: the outer
@@ -65,6 +65,38 @@ class CardResult:
             market=self.game.market_url(info) if self.game else "",
             image=str(image) if image else "", card_id=info.card_id,
         )
+
+    def png_info(self) -> dict | None:
+        """What is known about the card, for the saved PNG (see pngmeta)."""
+        if not self.info or not self.game:
+            return None
+        info = self.info
+        return {"game": self.game.id, "code": info.code, "name": info.name,
+                "english_name": info.english_name, "set": info.set_name,
+                "rarity": info.rarity, "language": info.language,
+                "first_edition": self.first_edition, "card_id": info.card_id}
+
+    @classmethod
+    def from_png_info(cls, image: np.ndarray, info: dict) -> "CardResult | None":
+        """A card saved by TCG Scanner before: named from its file, no OCR."""
+        from .games import GAMES
+
+        game = GAMES.get(str(info.get("game", "")))
+        if not game:
+            return None
+        card = CardInfo(name=str(info.get("name", "")), code=str(info["code"]),
+                        set_name=str(info.get("set", "")), rarity=str(info.get("rarity", "")),
+                        language=str(info.get("language", "")),
+                        english_name=str(info.get("english_name", "")),
+                        card_id=str(info.get("card_id", "")))
+        if card.rarity:
+            card.rarities = [card.rarity]
+        edition = info.get("first_edition")
+        result = cls(image=image, code=card.code, info=card, game=game,
+                     first_edition=edition if isinstance(edition, bool) else None)
+        result.filename = game.filename(card)
+        result.message = " · ".join(p for p in (card.set_name, card.rarity) if p)
+        return result
 
     def rotate(self) -> None:
         self.image = cv2.rotate(self.image, cv2.ROTATE_180)
@@ -123,6 +155,9 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
             if result.info:
                 result.code = code
                 break
+    except http.Offline:
+        logger.info("Card %d: offline, %s not looked up", index, result.code)
+        result.message = "Offline mode: enter the name yourself."
     except OSError as err:
         logger.warning("Card %d: card database not reachable: %s", index, err)
         result.message = f"Card database not reachable ({err})."
@@ -198,11 +233,15 @@ def keep_recent_scan(image: np.ndarray, stem: str) -> Path:
     return path
 
 
-def save_card(image: np.ndarray, folder: Path, stem: str) -> Path:
+def save_card(image: np.ndarray, folder: Path, stem: str, info: dict | None = None) -> Path:
+    """Save as PNG; `info` (see pngmeta) is written into the file."""
     folder.mkdir(parents=True, exist_ok=True)
     path = unique_path(folder, stem)
     ok, data = cv2.imencode(".png", image)
     if not ok:
         raise OSError(f"Could not encode {path.name}")
-    path.write_bytes(data.tobytes())  # handles non-ASCII paths, unlike cv2.imwrite
+    png = data.tobytes()
+    if info:
+        png = pngmeta.add_card_info(png, info)
+    path.write_bytes(png)  # handles non-ASCII paths, unlike cv2.imwrite
     return path

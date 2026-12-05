@@ -72,3 +72,20 @@ def test_card_result_rounded_uses_the_game_radius():
     assert rounded[int(radius), int(radius), 3] == 255
     assert rounded[1000, 0, 3] == 0  # the mixed outer pixel is cut off
     assert result.enhanced(0.0, rounded=True) is rounded  # cached
+
+
+def test_offline_card_needs_a_name(monkeypatch):
+    from tcgscanner.games import GAMES, http
+    from tcgscanner.pipeline import identify
+
+    game = GAMES["yugioh"]
+    monkeypatch.setattr(game, "read_codes", lambda image: ["AMDE-DE022"])
+    monkeypatch.setattr(game, "read_first_edition", lambda image: None)
+
+    def lookup(code):
+        raise http.Offline(code)
+
+    monkeypatch.setattr(game, "lookup", lookup)
+    result = identify(game, np.zeros((860, 590, 3), np.uint8), 1)
+    assert result.info is None and result.code == "AMDE-DE022"
+    assert result.message == "Offline mode: enter the name yourself."
