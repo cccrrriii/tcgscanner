@@ -2,6 +2,7 @@ python.install_sources(
   '__init__.py',
   '__main__.py',
   'detect.py',
+  'collection.py',
   'enhance.py',
   'log.py',
   'main.py',

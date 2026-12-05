@@ -43,6 +43,7 @@ class Settings:
     folder: str = ""
     keep_raw: bool = False
     round_corners: bool = True
+    add_to_collection: bool = True
     # Every FILENAME_PARTS id in the user's order, with whether it is used.
     filename_parts: list = field(default_factory=lambda: [["code", True], ["name", True],
                                                           ["rarity", False]])

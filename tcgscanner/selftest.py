@@ -7,11 +7,12 @@ Run it with:
 from __future__ import annotations
 
 import sys
+import tempfile
 
 import cv2
 import numpy as np
 
-from . import VERSION, ocr, scanner
+from . import VERSION, collection, ocr, scanner
 from .detect import find_cards
 from .enhance import LEVELS, enhance
 from .games import GAMES
@@ -66,6 +67,18 @@ def main() -> int:
         except Exception as err:  # noqa: BLE001 - report every failure
             print(f"Colour enhancement: FAILED: {err}")
             ok = False
+
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            path = collection.path_for(folder, "selftest")
+            collection.add(path, [collection.Card("LOB-DE001", name="Test", quantity=2)])
+            collection.add(path, [collection.Card("LOB-DE001", name="Test")])
+            cards = collection.load(path)
+        ok &= len(cards) == 1 and cards[0].quantity == 3
+        print(f"Collection (Excel): {'OK' if ok else 'wrong content'}")
+    except Exception as err:  # noqa: BLE001 - report every failure
+        print(f"Collection (Excel): FAILED: {err}")
+        ok = False
 
     print("Result:", "OK" if ok else "PROBLEMS FOUND")
     return 0 if ok else 1

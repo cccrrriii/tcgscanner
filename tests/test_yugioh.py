@@ -1,7 +1,11 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
 import pytest
 
-from tcgscanner.games import GAMES, sanitize_filename
-from tcgscanner.games import http
+from tcgscanner import ocr
+from tcgscanner.games import GAMES, CardInfo, http, sanitize_filename
 from tcgscanner.games.yugioh import parse_code, prefix_variants
 
 YGO = GAMES["yugioh"]
@@ -33,7 +37,7 @@ def test_sanitize_filename():
 
 
 def fake_api(responses):
-    def get_json(url, params, min_interval=0.1):
+    def get_json(url, params, min_interval=0.1, max_age=None):
         key = (url.rsplit("/", 1)[1], tuple(sorted(params.items())))
         if key not in responses:
             raise http.NotFound(url)
@@ -159,3 +163,33 @@ def test_lookup_without_yugipedia(monkeypatch):
     monkeypatch.setattr(http, "get_json", offline_wiki)
     info = YGO.lookup("LOB-DE001")
     assert info.english_name == "Blue-Eyes White Dragon"
+
+
+DATA = Path(__file__).parent / "data"
+
+
+def edition_card(strip):
+    """A 600 dpi card with only the real passcode / edition strip of a scan."""
+    card = np.full((2041, 1400, 3), 120, np.uint8)
+    card[1918:1918 + strip.shape[0], 28:28 + strip.shape[1]] = strip
+    return card
+
+
+@pytest.mark.skipif(not ocr.available(), reason="tesseract not installed")
+def test_read_first_edition():
+    strip = cv2.imread(str(DATA / "yugioh_edition.png"))  # "26708437 1. Auflage" on magenta
+    assert YGO.read_first_edition(edition_card(strip)) is True
+    plain = strip.copy()  # the same card without "1. Auflage": an unlimited print
+    plain[:, 235:475] = cv2.resize(strip[:, 480:560], (240, strip.shape[0]))
+    assert YGO.read_first_edition(edition_card(plain)) is False
+
+
+def test_price_and_market_url(monkeypatch):
+    prices = {"cardmarket_price": "0.15", "tcgplayer_price": "0.34"}
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardinfo.php", (("name", "Expurrely Noir"),)): {"data": [{"card_prices": [prices]}]},
+    }))
+    info = CardInfo("Expurrely Noir", "AMDE-DE018", english_name="Expurrely Noir")
+    assert YGO.price(info).value == pytest.approx(0.15)
+    assert YGO.market_url(info).endswith("YuGiOh/Products/Search?searchString=Expurrely+Noir")
+    assert YGO.price(CardInfo("Unknown", "X-001", english_name="Unknown")) is None

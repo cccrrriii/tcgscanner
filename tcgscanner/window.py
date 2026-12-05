@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import APP_NAME, enhance, ocr, pipeline, scanner, updates
+from . import APP_NAME, collection, enhance, ocr, pipeline, scanner, updates
 from .games import GAMES
 from .games.base import FILENAME_PARTS
 from .settings import Settings
@@ -50,6 +50,7 @@ class CardRow(Adw.PreferencesRow):
         self.window = window
         self.result = result
         self.saved_path: Path | None = None
+        self.collected = False  # added to the collection: saving again won't add it twice
         self.strength = window.enhance_strength
 
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
@@ -81,6 +82,7 @@ class CardRow(Adw.PreferencesRow):
         self._add_colour_toggle()
         if result.info and result.game:
             self._add_rarity_menu(info, result)
+            self._add_quantity()
         box.append(info)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
@@ -154,6 +156,35 @@ class CardRow(Adw.PreferencesRow):
                 label=f"This card exists as {', '.join(known[:-1])} and {known[-1]}: check the card",
                 xalign=0, wrap=True, css_classes=["caption", "warning"]))
 
+    def _add_quantity(self):
+        self._option_label("Quantity", 2)
+        self.quantity = Gtk.SpinButton.new_with_range(1, 999, 1)
+        self.quantity.set_valign(Gtk.Align.CENTER)
+        self.quantity.set_tooltip_text("How many of this card you own: added to the collection")
+        self.owned = Gtk.Label(xalign=0, css_classes=["caption", "dim-label"])
+        box = Gtk.Box(spacing=8)
+        box.append(self.quantity)
+        box.append(self.owned)
+        self.options.attach(box, 1, 2, 1, 1)
+        self.quantity_widgets = [self.options.get_child_at(0, 2), box]
+        self.show_quantity(self.window.settings.add_to_collection)
+
+    def show_quantity(self, visible: bool):
+        for widget in getattr(self, "quantity_widgets", []):
+            widget.set_visible(visible)
+
+    def collection_card(self) -> collection.Card | None:
+        quantity = int(self.quantity.get_value()) if hasattr(self, "quantity") else 1
+        return self.result.collection_card(quantity, self.saved_path)
+
+    def update_owned(self, quantities: dict):
+        """Show how many of this card the collection already holds."""
+        card = self.result.collection_card(1, None)
+        if not card or not hasattr(self, "owned"):
+            return
+        owned = quantities.get(card.key, 0)
+        self.owned.set_label(f"{owned} in your collection" if owned else "New in your collection")
+
     def on_rarity_changed(self, dropdown, _pspec):
         info = self.result.info
         info.rarity = self.rarities[dropdown.get_selected()]
@@ -161,6 +192,7 @@ class CardRow(Adw.PreferencesRow):
         self.set_status(self.result.message)
         self.apply_name_format()
         self.set_saved(None)
+        self.update_owned(self.window.owned.get(self.result.game.id, {}))
         logger.info("Rarity changed by the user: %s -> %s", info.code, info.rarity)
 
     def apply_name_format(self):
@@ -200,6 +232,8 @@ class Window(Adw.ApplicationWindow):
         self.settings = Settings.load()
         self.scanners: list[scanner.Scanner] = []
         self.rows: list[CardRow] = []
+        self.owned: dict[str, dict] = {}  # game id -> collection quantities by card
+        self._retry_game = None
         self.busy = False
 
         self._add_actions()
@@ -253,7 +287,9 @@ class Window(Adw.ApplicationWindow):
     def _add_actions(self):
         for name, callback in (("scan", self.on_scan), ("open", self.on_open),
                                ("save", self.on_save_all), ("open-folder", self.on_open_folder),
-                               ("clear", self.on_clear)):
+                               ("clear", self.on_clear),
+                               ("open-collection", self.on_open_collection),
+                               ("retry-collection", self.on_retry_collection)):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
@@ -333,6 +369,35 @@ class Window(Adw.ApplicationWindow):
         for row in self.rows:
             row.set_saved(None)
             row.update_picture()
+
+    def on_add_to_collection(self, *_):
+        self.settings.add_to_collection = self.collection_row.get_active()
+        self.settings.save()
+        for row in self.rows:
+            row.show_quantity(self.settings.add_to_collection)
+
+    def collection_path(self, game=None) -> Path:
+        return collection.path_for(self.settings.folder, (game or self.game).id)
+
+    def on_open_collection(self, *_):
+        path = self.collection_path()
+        if not path.exists():
+            self.toast(f"No collection yet: save cards to create {path.name}")
+            return
+        Gtk.FileLauncher(file=Gio.File.new_for_path(str(path))).launch(self, None, None)
+
+    def _load_owned(self, game) -> None:
+        """Read how many of each card the collection holds (in a thread)."""
+        try:
+            self.owned[game.id] = collection.quantities(collection.load(self.collection_path(game)))
+        except Exception as err:  # noqa: BLE001 - a broken workbook must not stop scanning
+            logger.warning("Could not read the collection: %s", err)
+            self.owned[game.id] = {}
+
+    def _show_owned(self) -> bool:
+        for row in self.rows:
+            row.update_owned(self.owned.get(row.result.game.id, {}))
+        return False
 
     def on_keep_raw(self, *_):
         self.settings.keep_raw = self.raw_row.get_active()
@@ -426,6 +491,19 @@ class Window(Adw.ApplicationWindow):
         )
         self.corners_row.connect("notify::active", self.on_round_corners)
         group.add(self.corners_row)
+
+        self.collection_row = Adw.SwitchRow(
+            title="Add to Collection",
+            subtitle="Saved cards go into an Excel file per game in the save folder",
+            active=self.settings.add_to_collection,
+        )
+        self.collection_row.connect("notify::active", self.on_add_to_collection)
+        open_collection = Gtk.Button(icon_name="x-office-spreadsheet-symbolic",
+                                     valign=Gtk.Align.CENTER, css_classes=["flat"],
+                                     tooltip_text="Open the Collection",
+                                     action_name="win.open-collection")
+        self.collection_row.add_suffix(open_collection)
+        group.add(self.collection_row)
 
         self.raw_row = Adw.SwitchRow(
             title="Save Raw Scans Too",
@@ -640,14 +718,16 @@ class Window(Adw.ApplicationWindow):
             self.toast(str(error))
             return
         game, strength = self.game, self.enhance_strength
+        rounded = self.settings.round_corners
 
         def progress(index, total, result):
-            result.enhanced(strength)  # in this thread, not in the UI
+            result.enhanced(strength, rounded)  # in this thread, not in the UI
             GLib.idle_add(self.add_card, result)
             GLib.idle_add(self.title.set_subtitle, f"Identifying card {index} of {total}…")
 
         def work():
             warnings, count = [], 0
+            self._load_owned(game)
             for image in images:
                 GLib.idle_add(self.title.set_subtitle, "Looking for cards…")
                 scan = pipeline.process(image, game, progress)
@@ -672,6 +752,7 @@ class Window(Adw.ApplicationWindow):
 
     def add_card(self, result: pipeline.CardResult):
         row = CardRow(self, result)
+        row.update_owned(self.owned.get(result.game.id, {}) if result.game else {})
         self.rows.append(row)
         self.cards_group.add(row)
         self._update_actions()
@@ -718,6 +799,80 @@ class Window(Adw.ApplicationWindow):
         if saved:
             logger.info("%d card(s) saved to %s", saved, folder)
             self.toast(f"{saved} card(s) saved", "Open Folder", "win.open-folder")
+        if self.settings.add_to_collection:
+            self.add_to_collection([row for row in self.rows
+                                    if row.saved_path and not row.collected])
+
+    def add_to_collection(self, rows: list[CardRow]):
+        """Add the cards of `rows` to their game's collection, with today's
+        prices (in a thread: looking up prices takes a moment)."""
+        entries = [(row, row.collection_card()) for row in rows]
+        entries = [(row, card) for row, card in entries if card]
+        if not entries:
+            return
+        for row, _card in entries:
+            row.collected = True
+
+        def work():
+            by_game: dict = {}
+            for row, card in entries:
+                game = row.result.game
+                try:
+                    price = game.price(row.result.info)
+                except OSError as err:
+                    logger.warning("No price for %s: %s", card.code, err)
+                    price = None
+                if price:
+                    card.price, card.price_date = price.value, price.date
+                by_game.setdefault(game, []).append(card)
+            done, busy = [], []
+            for game, cards in by_game.items():
+                path = self.collection_path(game)
+                try:
+                    current = collection.add(path, cards, variants=game.variants)
+                except collection.Busy:
+                    busy.append(path.name)
+                    self._retry_game = game
+                    continue
+                self.owned[game.id] = collection.quantities(current)
+                done.append((path.name, sum(card.quantity for card in cards)))
+            return done, busy
+
+        def finished(result, error):
+            if error:
+                for row, _card in entries:
+                    row.collected = False
+                self.toast(f"Could not update the collection: {error}")
+                return
+            done, busy = result
+            self._show_owned()
+            for name, count in done:
+                self.toast(f"{count} card(s) added to {name}", "Open", "win.open-collection")
+            for name in busy:
+                self.toast(f"{name} is open in another program: close it to add the cards",
+                           "Retry", "win.retry-collection", timeout=0)
+
+        self.run_in_thread(work, finished)
+
+    def on_retry_collection(self, *_):
+        game = self._retry_game or self.game
+        path = self.collection_path(game)
+
+        def work():
+            return collection.add(path, [], variants=game.variants)
+
+        def finished(cards, error):
+            if isinstance(error, collection.Busy):
+                self.toast(f"{path.name} is still open in another program", "Retry",
+                           "win.retry-collection", timeout=0)
+            elif error:
+                self.toast(f"Could not update the collection: {error}")
+            else:
+                self.owned[game.id] = collection.quantities(cards)
+                self._show_owned()
+                self.toast(f"Collection updated: {path.name}", "Open", "win.open-collection")
+
+        self.run_in_thread(work, finished)
 
     def on_open_folder(self, *_):
         folder = Gio.File.new_for_path(self.settings.folder)

@@ -9,8 +9,10 @@ name and rarities in each language. The YGOPRODeck API
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import re
+import urllib.parse
 from collections import Counter
 
 import cv2
@@ -18,7 +20,7 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import CardGame, CardInfo
+from .base import PRICE_AGE, CardGame, CardInfo, Price
 
 API = "https://db.ygoprodeck.com/api/v7"
 logger = logging.getLogger(__name__)
@@ -35,6 +37,11 @@ CODE_REGIONS = [
 ]
 # Height of the set code's capital letters as a fraction of the card height.
 CODE_TEXT_HEIGHT = 0.0135
+# Bottom left, below the text box: passcode, then "1st Edition" in the card's
+# language ("1. Auflage", "1ère Édition", "1a Edizione", "1a Edición"...).
+EDITION_REGION = (0.02, 0.940, 0.55, 0.990)
+EDITION_RE = re.compile(r"AUFLAGE|EDITION|EDIZIONE|EDICI|EDIC|DITION|AUFL")
+PASSCODE_RE = re.compile(r"\d{7,8}")
 WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 
 CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5})(?![0-9A-Z])")
@@ -143,6 +150,27 @@ class YuGiOh(CardGame):
                 break
         return [code for code, _ in votes.most_common()]
 
+    def read_first_edition(self, card: np.ndarray) -> bool | None:
+        h, w = card.shape[:2]
+        x0, y0, x1, y1 = EDITION_REGION
+        region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+        text_height = CODE_TEXT_HEIGHT * h
+        pad = max(2, int(text_height * 0.3))
+        passcode_seen = False
+        for text in ("dark", "light"):  # light: XYZ cards
+            for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
+                line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
+                # Coloured stripes behind the text need different filters.
+                for image, mode in ((line, text), (line, "any"), (cv2.medianBlur(line, 3), "any")):
+                    read = ocr.read_text(image, psm=7, text=mode, target_height=90).upper()
+                    read = read.replace("É", "E").replace("Ó", "O")
+                    if EDITION_RE.search(read) and "LIMITED" not in read:
+                        return True
+                    passcode_seen = passcode_seen or bool(PASSCODE_RE.search(read))
+        # The passcode line was read but says nothing about the edition:
+        # an unlimited (or limited) print.
+        return False if passcode_seen else None
+
     def lookup(self, code: str) -> CardInfo | None:
         parts = parse_code(code)
         if not parts:
@@ -168,6 +196,27 @@ class YuGiOh(CardGame):
             if name:
                 info.name, info.language = name, language
         return info
+
+    def price(self, info: CardInfo, variant: str = "",
+              max_age: float | None = PRICE_AGE) -> Price | None:
+        """Cardmarket price from YGOPRODeck. It is the same for every printing
+        of the card, so only a rough guide for rare printings."""
+        if not info.english_name:
+            return None
+        try:
+            data = http.get_json(f"{API}/cardinfo.php", {"name": info.english_name},
+                                 max_age=max_age)
+            prices = data["data"][0]["card_prices"][0]
+            value = float(prices.get("cardmarket_price") or 0)
+        except (http.NotFound, KeyError, IndexError, TypeError, ValueError):
+            return None
+        if value <= 0:
+            return None
+        return Price(value, dt.date.today().isoformat(), "Cardmarket via YGOPRODeck")
+
+    def market_url(self, info: CardInfo) -> str:
+        query = urllib.parse.quote_plus(info.english_name or info.name)
+        return f"https://www.cardmarket.com/en/YuGiOh/Products/Search?searchString={query}"
 
     def _wiki_ask(self, query: str) -> dict:
         try:

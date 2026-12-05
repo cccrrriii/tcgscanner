@@ -86,7 +86,9 @@ def fake_tcgdex(monkeypatch, tmp_path):
         "/en/sets/other": {"id": "other", "name": "Same size", "cardCount": {"official": 197},
                            "cards": [{"id": "other-094", "localId": "94", "name": "Pikachu"}]},
         "/en/cards/sv03-094": {"name": "Baltoy", "rarity": "Common"},
-        "/en/cards/sv03-095": {"name": "Claydol", "rarity": "Rare"},
+        "/en/cards/sv03-095": {"name": "Claydol", "rarity": "Rare", "pricing": {"cardmarket": {
+            "updated": "2026-12-04T15:42:06.753Z", "trend": 0.04, "avg30": 0.05,
+            "trend-holo": 0.19}}},
     }
 
     def get_json(url, params, min_interval=0.1, max_age=None):
@@ -119,3 +121,15 @@ def test_lookup_without_abbreviation_uses_the_title(fake_tcgdex):
 def test_lookup_unknown(fake_tcgdex):
     assert POKEMON.lookup("OBF 250/197") is None
     assert POKEMON.lookup("TG05/TG30") is None
+
+
+def test_price_by_variant(fake_tcgdex):
+    POKEMON._titles["OBF 095/197"] = "Lepumentas"
+    info = POKEMON.lookup("OBF 095/197")
+    assert info.card_id == "sv03-095"
+    assert POKEMON.price(info).value == pytest.approx(0.04)
+    assert POKEMON.price(info, "Reverse Holo").value == pytest.approx(0.19)
+    assert POKEMON.price(info).date == "2026-12-04"
+    assert POKEMON.market_url(info).endswith("searchString=Claydol")
+    no_prices = POKEMON.lookup("OBF 094/197")
+    assert POKEMON.price(no_prices) is None

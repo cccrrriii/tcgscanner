@@ -23,6 +23,21 @@ class CardInfo:
     english_name: str = ""
     # Every rarity this card was printed in under this code, most likely first.
     rarities: list[str] = field(default_factory=list)
+    # The card's id in the game's database, for later queries (e.g. prices).
+    card_id: str = ""
+
+
+@dataclass
+class Price:
+    """A market price in euros."""
+
+    value: float
+    date: str  # ISO date the price is from
+    source: str  # e.g. "Cardmarket via TCGdex"
+
+
+# Market prices change daily; cards scanned on the same day share a lookup.
+PRICE_AGE = 12 * 3600
 
 
 # Parts a file name can be built from: (id, label). The user picks which ones
@@ -42,6 +57,8 @@ class CardGame(ABC):
     corner_radius_mm: float = 0.0
     # Rarities the user can pick from when the database is unsure.
     rarities: list[str] = []
+    # Printings the scan cannot tell apart (e.g. holo), offered in the collection.
+    variants: list[str] = []
 
     @property
     def aspect(self) -> float:
@@ -59,6 +76,21 @@ class CardGame(ABC):
     @abstractmethod
     def lookup(self, code: str) -> CardInfo | None:
         """Find the card in an online database. None if unknown."""
+
+    def read_first_edition(self, card: np.ndarray) -> bool | None:
+        """Whether the upright card is marked as 1st edition; None if the game
+        has no such mark or it could not be read."""
+        return None
+
+    def price(self, info: CardInfo, variant: str = "",
+              max_age: float | None = PRICE_AGE) -> Price | None:
+        """The card's current market price, or None if unknown. Raises OSError
+        when the price source cannot be reached."""
+        return None
+
+    def market_url(self, info: CardInfo) -> str:
+        """A web page where the card can be bought or sold."""
+        return ""
 
     def filename(self, info: CardInfo, parts=DEFAULT_FILENAME) -> str:
         """File name without extension, from the FILENAME_PARTS ids in `parts`."""
