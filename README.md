@@ -56,6 +56,9 @@ selling.
   Yu-Gi-Oh! from Cardmarket via YGOPRODeck, which has one price for all printings of a
   card, so treat it as a rough guide.
 - While the workbook is open in another program, new cards wait and are added later.
+- The spreadsheet button next to **Add to Collection** shows the workbook in your file
+  manager; open it from there. (Opened directly from the Flatpak, it would reach the
+  office program through the document portal, which a sandboxed LibreOffice cannot open.)
 
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
