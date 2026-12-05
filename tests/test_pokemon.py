@@ -133,3 +133,10 @@ def test_price_by_variant(fake_tcgdex):
     assert POKEMON.market_url(info).endswith("searchString=Claydol")
     no_prices = POKEMON.lookup("OBF 094/197")
     assert POKEMON.price(no_prices) is None
+
+
+def test_price_without_card_id_looks_the_card_up(fake_tcgdex):
+    from tcgscanner.games import CardInfo
+
+    info = CardInfo("Lepumentas", "OBF 095/197")
+    assert POKEMON.price(info).value == pytest.approx(0.04)

@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import APP_NAME, collection, enhance, ocr, pipeline, scanner, updates
+from . import APP_NAME, binder, collection, enhance, ocr, pipeline, scanner, updates
 from .games import GAMES
 from .games.base import FILENAME_PARTS
 from .settings import Settings
@@ -228,7 +228,8 @@ class CardRow(Adw.PreferencesRow):
 
 class Window(Adw.ApplicationWindow):
     def __init__(self, **kwargs):
-        super().__init__(title=APP_NAME, default_width=760, default_height=860, **kwargs)
+        super().__init__(title=APP_NAME, default_width=980, default_height=860,
+                         width_request=360, height_request=420, **kwargs)
         self.settings = Settings.load()
         self.scanners: list[scanner.Scanner] = []
         self.rows: list[CardRow] = []
@@ -237,14 +238,16 @@ class Window(Adw.ApplicationWindow):
         self.busy = False
 
         self._add_actions()
-        self.title = Adw.WindowTitle(title=APP_NAME)
-        header = Adw.HeaderBar(title_widget=self.title)
-        scan_button = Gtk.Button(label="Scan", action_name="win.scan",
-                                 css_classes=["suggested-action"])
-        header.pack_start(scan_button)
-        header.pack_start(Gtk.Button(icon_name="document-open-symbolic",
-                                     action_name="win.open",
-                                     tooltip_text="Open scanned images…"))
+        self.stack = Adw.ViewStack()
+        header = Adw.HeaderBar(title_widget=Adw.ViewSwitcher(
+            stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
+        self.scan_buttons = Gtk.Box(spacing=6)
+        self.scan_buttons.append(Gtk.Button(label="Scan", action_name="win.scan",
+                                            css_classes=["suggested-action"]))
+        self.scan_buttons.append(Gtk.Button(icon_name="document-open-symbolic",
+                                            action_name="win.open",
+                                            tooltip_text="Open scanned images…"))
+        header.pack_start(self.scan_buttons)
         menu = Gio.Menu()
         section = Gio.Menu()
         section.append("Report a Problem", "app.report")
@@ -254,6 +257,9 @@ class Window(Adw.ApplicationWindow):
                                        primary=True, tooltip_text="Main Menu"))
         self.spinner = Gtk.Spinner()
         header.pack_end(self.spinner)
+        # Progress of a scan, next to the spinner
+        self.title = Gtk.Label(css_classes=["dim-label"], ellipsize=3, max_width_chars=30)
+        header.pack_end(self.title)
 
         page = Adw.PreferencesPage()
         page.add(self._build_settings_group())
@@ -271,10 +277,29 @@ class Window(Adw.ApplicationWindow):
         if updates.allowed():
             page.add(self._build_app_group())
 
-        self.toasts = Adw.ToastOverlay(child=page)
+        binder.install_css(self.get_display())
+        self.binder = binder.BinderView(self)
+        self.stack.add_titled_with_icon(page, "scan", "Scan", "scanner-symbolic")
+        self.stack.add_titled_with_icon(self.binder, "cards", "Cards",
+                                        "view-grid-symbolic")
+        self.stack.connect("notify::visible-child-name", self.on_tab_changed)
+        self.binder.select_game(self.game)
+        self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
+        switcher_bar = Adw.ViewSwitcherBar(stack=self.stack)
+        view.add_bottom_bar(switcher_bar)
         self.set_content(view)
+
+        # Two binder pages side by side when there is room, no sidebar when narrow
+        wide = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("min-width: 1150sp"))
+        wide.add_setter(self.binder, "spread", True)
+        self.add_breakpoint(wide)
+        narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 700sp"))
+        narrow.add_setter(self.binder, "narrow", True)
+        narrow.add_setter(header, "show-title", False)
+        narrow.add_setter(switcher_bar, "reveal", True)
+        self.add_breakpoint(narrow)
 
         self._update_actions()
         if not ocr.available():
@@ -289,7 +314,8 @@ class Window(Adw.ApplicationWindow):
                                ("save", self.on_save_all), ("open-folder", self.on_open_folder),
                                ("clear", self.on_clear),
                                ("open-collection", self.on_open_collection),
-                               ("retry-collection", self.on_retry_collection)):
+                               ("retry-collection", self.on_retry_collection),
+                               ("show-cards", self.on_show_cards)):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
@@ -539,7 +565,7 @@ class Window(Adw.ApplicationWindow):
     def set_busy(self, busy: bool, text: str = ""):
         self.busy = busy
         self.spinner.set_spinning(busy)
-        self.title.set_subtitle(text)
+        self.title.set_label(text)
         self._update_actions()
 
     def _update_actions(self):
@@ -599,6 +625,17 @@ class Window(Adw.ApplicationWindow):
     def on_game_changed(self, *_):
         self.settings.game = self.game.id
         self.settings.save()
+        if hasattr(self, "binder"):
+            self.binder.select_game(self.game)
+
+    def on_show_cards(self, *_):
+        self.stack.set_visible_child_name("cards")
+
+    def on_tab_changed(self, *_):
+        cards = self.stack.get_visible_child_name() == "cards"
+        self.scan_buttons.set_visible(not cards)
+        if cards:
+            self.binder.reload()
 
     @property
     def enhance_strength(self) -> float:
@@ -853,8 +890,9 @@ class Window(Adw.ApplicationWindow):
                 return
             done, busy = result
             self._show_owned()
+            self.binder.reload(force=True)
             for name, count in done:
-                self.toast(f"{count} card(s) added to {name}", "Show", "win.open-collection")
+                self.toast(f"{count} card(s) added to {name}", "Show", "win.show-cards")
             for name in busy:
                 self.toast(f"{name} is open in another program: close it to add the cards",
                            "Retry", "win.retry-collection", timeout=0)
@@ -877,7 +915,8 @@ class Window(Adw.ApplicationWindow):
             else:
                 self.owned[game.id] = collection.quantities(cards)
                 self._show_owned()
-                self.toast(f"Collection updated: {path.name}", "Show", "win.open-collection")
+                self.binder.reload(force=True)
+                self.toast(f"Collection updated: {path.name}", "Show", "win.show-cards")
 
         self.run_in_thread(work, finished)
 

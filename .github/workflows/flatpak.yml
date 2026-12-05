@@ -16,6 +16,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y python3-opencv python3-numpy python3-pil python3-pytest python3-openpyxl \
+            python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 \
             tesseract-ocr fonts-dejavu-core appstream desktop-file-utils meson
       - name: Unit tests
         run: python3 -m pytest -v

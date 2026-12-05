@@ -21,6 +21,8 @@
       <li>Reads the set code and looks up the card name, set and rarity</li>
       <li>Uses the card name in the language printed on the card</li>
       <li>Saves each card as a PNG file with a name you can build from set number, name and rarity</li>
+      <li>Keeps your collection in an Excel workbook per game, with Cardmarket prices</li>
+      <li>Shows your collection as a binder, three by three cards per page</li>
       <li>Works with scanners supported by SANE, or with image files you already have</li>
     </ul>
     <p>
@@ -43,6 +45,10 @@
     <screenshot type="default">
       <image>https://raw.githubusercontent.com/cccrrriii/tcgscanner/main/data/screenshots/main.png</image>
       <caption>Detected cards with their file names</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/cccrrriii/tcgscanner/main/data/screenshots/cards.png</image>
+      <caption>Your collection as a binder</caption>
     </screenshot>
   </screenshots>
 

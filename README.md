@@ -60,6 +60,23 @@ selling.
   manager; open it from there. (Opened directly from the Flatpak, it would reach the
   office program through the document portal, which a sandboxed LibreOffice cannot open.)
 
+**Cards tab**
+
+![The Cards tab: a binder page with a lifted card](data/screenshots/cards.png)
+
+- Your collection as a binder: 3 × 3 pockets per page, two pages side by side when the
+  window is wide enough. Pick the game, a set or search by name or number in the sidebar;
+  sort by number, price or name.
+- Hover a card (or move to it with the keyboard) and it comes out of its pocket, bigger,
+  with name, set number, rarity and price.
+- Click a card for everything about it: change quantity, condition, variant, storage,
+  for trade and notes (saved into the workbook), open it on Cardmarket, show the image
+  file or remove the card from the collection.
+- **Update Prices** (the button next to the sorting) fetches today's prices for the cards
+  shown.
+- Changes you make to the workbook in Excel or LibreOffice show up when you come back to
+  the tab.
+
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
 
@@ -210,6 +227,7 @@ Bug reports, scans of other card games and code are all welcome: see
 | Collection workbooks (openpyxl) | `tcgscanner/collection.py` |
 | Glue between the steps | `tcgscanner/pipeline.py` |
 | User interface (GTK 4, libadwaita) | `tcgscanner/window.py`, `preview.py` |
+| Cards tab (binder) | `tcgscanner/binder.py` |
 
 Card data for Yu-Gi-Oh! comes from [Yugipedia](https://yugipedia.com), which lists every
 printing by its own number with the name in that language and its rarities.

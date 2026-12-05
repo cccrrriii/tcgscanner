@@ -9,6 +9,7 @@ printing; sheet "Overview" is rebuilt with formulas on every write.
 
 from __future__ import annotations
 
+import copy
 import datetime as dt
 import hashlib
 import json
@@ -54,7 +55,10 @@ COLUMNS = [
     Column("market", "Cardmarket", 12, True),
     Column("image", "Image", 30, True),
     Column("added", "Added", 12, True),
+    Column("card_id", "Card ID", 12, True),  # the card in the game's database
 ]
+# Columns the user may change from the app, besides these.
+EDITABLE = ["quantity", "condition", "variant", "location", "trade", "notes"]
 BY_KEY = {column.key: column for column in COLUMNS}
 EURO = '#,##0.00 "€"'
 DATE = "yyyy-mm-dd"
@@ -83,6 +87,7 @@ class Card:
     location: str = ""
     trade: str = ""
     notes: str = ""
+    card_id: str = ""
     row: int = field(default=0, compare=False)
 
     @property
@@ -183,7 +188,7 @@ def _card_from_values(values: dict, row: int) -> Card:
         quantity=int(quantity) if quantity is not None else 1,
         price=number("price"), price_date=text("price_date"), added=text("added"),
         condition=text("condition"), variant=text("variant"), location=text("location"),
-        trade=text("trade"), notes=text("notes"), row=row,
+        trade=text("trade"), notes=text("notes"), card_id=text("card_id"), row=row,
     )
 
 
@@ -220,6 +225,81 @@ def add(path: Path, cards: list[Card], variants: list[str] | None = None) -> lis
     _save(workbook, path)
     _save_pending(path, [])
     return load(path)
+
+
+def update(path: Path, changes: list[tuple[Card, dict]]) -> list[Card]:
+    """Change cells of cards loaded with `load`: `changes` pairs a card with
+    {key: value} for the keys in EDITABLE and "price" / "price_date".
+    Returns the collection after the change; raises Busy like `add`."""
+    if lock_file(path):
+        raise Busy(f"{path.name} is open in another program")
+    workbook, sheet, columns = _open(path, None)
+    for card, fields in changes:
+        row = _find_row(sheet, columns, card)
+        if not row:
+            logger.warning("Card %s is no longer in %s", card.code, path.name)
+            continue
+        for key, value in fields.items():
+            if key == "price":
+                _write_price(sheet, columns, row, Card(card.code, price=value,
+                                                      price_date=fields.get("price_date", "")))
+            elif key == "quantity":
+                sheet.cell(row, columns["quantity"]).value = int(value)
+            elif key in EDITABLE:
+                sheet.cell(row, columns[key]).value = value if value not in ("", None) else None
+    _finish(workbook, sheet, columns)
+    _save(workbook, path)
+    return load(path)
+
+
+def remove(path: Path, card: Card) -> list[Card]:
+    """Delete the card's row. Rows below move up, with their links, styles and
+    value formulas."""
+    if lock_file(path):
+        raise Busy(f"{path.name} is open in another program")
+    workbook, sheet, columns = _open(path, None)
+    row = _find_row(sheet, columns, card)
+    if row:
+        last = sheet.max_row
+        for target in range(row, last):
+            for index in range(1, sheet.max_column + 1):
+                _copy_cell(sheet.cell(target + 1, index), sheet.cell(target, index))
+        for index in range(1, sheet.max_column + 1):
+            _clear_cell(sheet.cell(last, index))
+        quantity, price = _letter(columns["quantity"]), _letter(columns["price"])
+        for target in range(row, last):  # the formulas still name their old row
+            cell = sheet.cell(target, columns["value"])
+            if isinstance(cell.value, str) and cell.value.startswith("="):
+                cell.value = (f'=IF(AND(ISNUMBER({quantity}{target}),ISNUMBER({price}{target})),'
+                              f'{quantity}{target}*{price}{target},"")')
+    _finish(workbook, sheet, columns)
+    _save(workbook, path)
+    return load(path)
+
+
+def _find_row(sheet, columns, card: Card) -> int:
+    """The card's row: where it was loaded from, unless the user moved rows."""
+    def matches(row):
+        values = {key: sheet.cell(row, index).value for key, index in columns.items()}
+        return values.get("code") and _card_from_values(values, row).key == card.key
+
+    if card.row >= 2 and matches(card.row):
+        return card.row
+    return next((row for row in range(2, sheet.max_row + 1) if matches(row)), 0)
+
+
+def _copy_cell(source, target) -> None:
+    target.value = source.value
+    target._style = copy.copy(source._style)
+    target.hyperlink = copy.copy(source.hyperlink) if source.hyperlink else None
+    if target.hyperlink is not None:
+        target.hyperlink.ref = target.coordinate
+
+
+def _clear_cell(cell) -> None:
+    cell.value = None
+    cell.hyperlink = None
+    cell.style = "Normal"
 
 
 def _open(path: Path, variants: list[str] | None):
@@ -308,6 +388,7 @@ def _write_row(sheet, columns, row: int, card: Card) -> None:
     _link(cell("image"), Path(card.image).as_uri() if card.image else "",
           Path(card.image).name if card.image else "")
     _date(cell("added"), card.added or dt.date.today().isoformat())
+    cell("card_id").value = card.card_id or None
 
 
 def _merge_row(sheet, columns, row: int, card: Card) -> None:
@@ -327,6 +408,8 @@ def _merge_row(sheet, columns, row: int, card: Card) -> None:
         _link(sheet.cell(row, columns["image"]), Path(card.image).as_uri(), Path(card.image).name)
     if card.market and not sheet.cell(row, columns["market"]).value:
         _link(sheet.cell(row, columns["market"]), card.market, "Open")
+    if card.card_id and not sheet.cell(row, columns["card_id"]).value:
+        sheet.cell(row, columns["card_id"]).value = card.card_id
 
 
 def _write_price(sheet, columns, row: int, card: Card) -> None:
