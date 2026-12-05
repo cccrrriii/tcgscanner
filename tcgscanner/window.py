@@ -13,7 +13,7 @@ import logging
 import time
 
 from . import APP_NAME, binder, collection, enhance, ocr, pipeline, scanner, updates
-from .games import GAMES
+from .games import GAMES, http
 from .games.base import FILENAME_PARTS
 from .settings import Settings, base_folder, game_folder
 
@@ -231,6 +231,7 @@ class Window(Adw.ApplicationWindow):
         super().__init__(title=APP_NAME, default_width=980, default_height=860,
                          width_request=360, height_request=420, **kwargs)
         self.settings = Settings.load()
+        http.offline = self.settings.offline
         self.scanners: list[scanner.Scanner] = []
         self.rows: list[CardRow] = []
         self.owned: dict[str, dict] = {}  # game id -> collection quantities by card
@@ -327,16 +328,71 @@ class Window(Adw.ApplicationWindow):
                          .launch(self, None, None))
         self.add_action(download)
 
-    def _build_app_group(self) -> Adw.PreferencesGroup:
-        group = Adw.PreferencesGroup(title="App")
-        self.updates_row = Adw.SwitchRow(
-            title="Check for Updates",
-            subtitle="Once a day, ask GitHub whether a newer version is available",
-            active=self.settings.check_updates,
+    def _build_online_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(
+            title="Online",
+            description="Card names and sets are looked up online. Card images and "
+                        "your collection never leave this computer.")
+        self.offline_row = Adw.SwitchRow(
+            title="Offline Mode",
+            subtitle="Send nothing to the internet. Answers fetched before are still "
+                     "used; other cards need their name typed in",
+            active=self.settings.offline,
         )
-        self.updates_row.connect("notify::active", self.on_check_updates_changed)
-        group.add(self.updates_row)
+        self.offline_row.connect("notify::active", self.on_offline_changed)
+        group.add(self.offline_row)
+        self.prices_row = Adw.SwitchRow(
+            title="Prices",
+            subtitle="Look up Cardmarket prices for saved cards and show them",
+            active=self.settings.prices,
+        )
+        self.prices_row.connect("notify::active", self.on_prices_changed)
+        group.add(self.prices_row)
+        self.set_lists_row = Adw.SwitchRow(
+            title="Set Lists",
+            subtitle="Fetch every card of your sets for the Cards tab: missing cards, "
+                     "progress and the ★ for complete sets",
+            active=self.settings.set_lists,
+        )
+        self.set_lists_row.connect("notify::active", self.on_set_lists_changed)
+        group.add(self.set_lists_row)
+        self.updates_row = None
+        if updates.allowed():
+            self.updates_row = Adw.SwitchRow(
+                title="Check for Updates",
+                subtitle="Once a day, ask GitHub whether a newer version is available",
+                active=self.settings.check_updates,
+            )
+            self.updates_row.connect("notify::active", self.on_check_updates_changed)
+            group.add(self.updates_row)
+        self._show_offline()
         return group
+
+    def _show_offline(self):
+        # Offline, the switches for what would go online have no effect.
+        online = not self.settings.offline
+        for row in (self.prices_row, self.updates_row):
+            if row:
+                row.set_sensitive(online)
+
+    def on_offline_changed(self, *_):
+        self.settings.offline = http.offline = self.offline_row.get_active()
+        self.settings.save()
+        logger.info("Offline mode %s", "on" if self.settings.offline else "off")
+        self._show_offline()
+        self.binder.online_changed()
+        if not self.settings.offline:
+            self.check_for_updates()
+
+    def on_prices_changed(self, *_):
+        self.settings.prices = self.prices_row.get_active()
+        self.settings.save()
+        self.binder.online_changed()
+
+    def on_set_lists_changed(self, *_):
+        self.settings.set_lists = self.set_lists_row.get_active()
+        self.settings.save()
+        self.binder.online_changed()
 
     def on_check_updates_changed(self, *_):
         self.settings.check_updates = self.updates_row.get_active()
@@ -346,7 +402,7 @@ class Window(Adw.ApplicationWindow):
 
     def check_for_updates(self, force: bool = False):
         """Look for a newer release in the background, at most once a day."""
-        if not (updates.allowed() and self.settings.check_updates):
+        if not (updates.allowed() and self.settings.check_updates) or self.settings.offline:
             return
         if not force and time.time() - self.settings.last_update_check < updates.CHECK_INTERVAL:
             return
@@ -474,8 +530,7 @@ class Window(Adw.ApplicationWindow):
         page = Adw.PreferencesPage(title="General", icon_name="emblem-system-symbolic")
         page.add(self._build_quality_group())
         page.add(self._build_save_group())
-        if updates.allowed():
-            page.add(self._build_app_group())
+        page.add(self._build_online_group())
         dialog.add(page)
         return dialog
 
@@ -889,11 +944,12 @@ class Window(Adw.ApplicationWindow):
             by_game: dict = {}
             for row, card in entries:
                 game = row.result.game
-                try:
-                    price = game.price(row.result.info)
-                except OSError as err:
-                    logger.warning("No price for %s: %s", card.code, err)
-                    price = None
+                price = None
+                if self.settings.prices and not self.settings.offline:
+                    try:
+                        price = game.price(row.result.info)
+                    except OSError as err:
+                        logger.warning("No price for %s: %s", card.code, err)
                 if price:
                     card.price, card.price_date = price.value, price.date
                 by_game.setdefault(game, []).append(card)

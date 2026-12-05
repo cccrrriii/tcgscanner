@@ -32,6 +32,18 @@ class NotFound(Exception):
     pass
 
 
+class Offline(OSError):
+    """Offline mode is on and the answer is not cached."""
+
+    def __init__(self, url: str = ""):
+        super().__init__("offline mode is on")
+        self.url = url
+
+
+# Offline mode: nothing is sent; cached answers (of any age) are still used.
+offline = False
+
+
 def get_json(url: str, params: dict[str, str], min_interval: float = 0.1,
              max_age: float | None = None):
     """GET `url` with `params`, returning parsed JSON.
@@ -46,11 +58,13 @@ def get_json(url: str, params: dict[str, str], min_interval: float = 0.1,
     stale = None
     if cached.exists():
         data = json.loads(cached.read_text("utf-8"))
-        if max_age is None or time.time() - cached.stat().st_mtime < max_age:
+        if offline or max_age is None or time.time() - cached.stat().st_mtime < max_age:
             if data.get("not_found"):
                 raise NotFound(full)
             return data["body"]
         stale = data
+    if offline:
+        raise Offline(full)
     try:
         return _fetch(full, cached, min_interval)
     except OSError:
@@ -104,8 +118,10 @@ def get_bytes(url: str) -> bytes | None:
         if body:
             return body
         # Empty: the server did not have it. Ask again after a week.
-        if time.time() - cached.stat().st_mtime < MISSING_FILE_AGE:
+        if offline or time.time() - cached.stat().st_mtime < MISSING_FILE_AGE:
             return None
+    if offline:
+        raise Offline(url)
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urllib.request.urlopen(request, timeout=15) as response:

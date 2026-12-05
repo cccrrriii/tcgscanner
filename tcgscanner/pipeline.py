@@ -15,7 +15,7 @@ import numpy as np
 from .detect import find_cards
 from .enhance import enhance
 from . import collection
-from .games import CardGame, CardInfo
+from .games import CardGame, CardInfo, http
 
 logger = logging.getLogger(__name__)
 # With rounded corners, this much of the card's edge is cut off too: the outer
@@ -123,6 +123,9 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
             if result.info:
                 result.code = code
                 break
+    except http.Offline:
+        logger.info("Card %d: offline, %s not looked up", index, result.code)
+        result.message = "Offline mode: enter the name yourself."
     except OSError as err:
         logger.warning("Card %d: card database not reachable: %s", index, err)
         result.message = f"Card database not reachable ({err})."

@@ -73,11 +73,11 @@ def sort_cards(cards: list[collection.Card], how: str) -> list[collection.Card]:
     return sorted(cards, key=lambda c: (c.set.lower(), card_number(c.code)))
 
 
-def summary(cards: list[collection.Card]) -> str:
+def summary(cards: list[collection.Card], prices: bool = True) -> str:
     copies = sum(card.quantity for card in cards)
     values = [card.value for card in cards if card.value is not None]
     text = f"{copies} card{'s' if copies != 1 else ''}"
-    return text + (f" · {money(sum(values))}" if values else "")
+    return text + (f" · {money(sum(values))}" if values and prices else "")
 
 
 def set_progress(game, cards: list[collection.Card],
@@ -169,6 +169,8 @@ class Downloads:
 
     def want(self, urls: list[str]):
         """Download these, in this order, instead of what was wanted before."""
+        if http.offline:
+            urls = []
         with self._lock:
             self._pending = [url for url in dict.fromkeys(urls) if url not in self._done]
             starting = max(0, min(self.WORKERS - self._running, len(self._pending)))
@@ -686,10 +688,11 @@ class LiftedCard(Gtk.Widget):
         if card.edition:
             facts.append("1st Edition")
         second = " · ".join(facts)
-        third = f"{card.quantity}× · {money(card.price)}"
+        prices = self.view.show_prices
+        third = f"{card.quantity}× · {money(card.price)}" if prices else f"{card.quantity}×"
         if missing(card):
             third = "Not in your collection"
-        elif card.price is not None and card.quantity > 1:
+        elif prices and card.price is not None and card.quantity > 1:
             third += f" each · {money(card.value)}"
         layout = self.create_pango_layout("")
         layout.set_markup(f"<b>{GLib.markup_escape_text(card.name)}</b>\n"
@@ -773,7 +776,7 @@ class BinderView(Gtk.Box):
         titles.append(self.heading)
         titles.append(self.subheading)
         bar.append(titles)
-        self.sort_dropdown = Gtk.DropDown.new_from_strings([label for label, _ in SORTS])
+        self.sort_dropdown = Gtk.DropDown.new_from_strings([label for label, _ in self.sorts])
         self.sort_dropdown.set_valign(Gtk.Align.CENTER)
         self.sort_dropdown.set_tooltip_text("Sort")
         self.sort_dropdown.connect("notify::selected", lambda *_: self._show_cards(reset=True))
@@ -788,6 +791,7 @@ class BinderView(Gtk.Box):
         self.prices_button.connect("clicked", lambda *_: self.update_prices())
         bar.append(self.prices_button)
         content.append(bar)
+        self._show_online()
 
         self.pages_box = Gtk.Box(spacing=28, homogeneous=True, hexpand=True, vexpand=True,
                                  margin_start=20, margin_end=20, margin_top=8, margin_bottom=8)
@@ -877,6 +881,8 @@ class BinderView(Gtk.Box):
     def _load_set_lists(self):
         """Fetch the card lists of the sets in the collection (in a thread;
         cached for a week), for the progress, the star and the missing cards."""
+        if not self.window.settings.set_lists:
+            return
         game = self.game
         wanted = {}
         for card in self.cards:
@@ -912,6 +918,8 @@ class BinderView(Gtk.Box):
         return False
 
     def progress(self, set_name: str) -> tuple[int, int] | None:
+        if not self.window.settings.set_lists:
+            return None
         cards = self.set_lists.get((self.game.id, set_name))
         if not cards:
             return None
@@ -919,6 +927,38 @@ class BinderView(Gtk.Box):
 
     def with_missing(self, cards, set_list, set_name):
         return with_missing(self.game, cards, set_list, set_name)
+
+    @property
+    def show_prices(self) -> bool:
+        return self.window.settings.prices
+
+    @property
+    def sorts(self) -> list[tuple[str, str]]:
+        return [sort for sort in SORTS if self.show_prices or not sort[1].startswith("price")]
+
+    def online_changed(self):
+        """Follow the Online preferences: prices, set lists, offline mode."""
+        self._show_online()
+        if self.window.settings.set_lists:
+            self._load_set_lists()
+        self._fill_sets()
+        self._show_cards(reset=False)
+
+    def _show_online(self):
+        settings = self.window.settings
+        self.missing_button.set_visible(settings.set_lists)
+        self.prices_button.set_visible(settings.prices)
+        self.prices_button.set_sensitive(not settings.offline)
+        self.prices_button.set_tooltip_text(
+            "Update Prices" if not settings.offline else "Offline mode is on")
+        # Without prices, no sorting by price: keep the chosen order if it stays.
+        model = self.sort_dropdown.get_model()
+        shown = [model.get_string(index) for index in range(model.get_n_items())]
+        labels = [label for label, _ in self.sorts]
+        if shown != labels:
+            chosen = shown[self.sort_dropdown.get_selected()] if shown else ""
+            self.sort_dropdown.set_model(Gtk.StringList.new(labels))
+            self.sort_dropdown.set_selected(labels.index(chosen) if chosen in labels else 0)
 
     def picture(self, card: collection.Card) -> str:
         """The image to show for a card: its saved scan, or the picture from the
@@ -939,7 +979,8 @@ class BinderView(Gtk.Box):
 
     @property
     def showing_missing(self) -> bool:
-        return (self.missing_button.get_active() and self.current_set is not ALL_SETS
+        return (self.window.settings.set_lists and self.missing_button.get_active()
+                and self.current_set is not ALL_SETS
                 and not self.search.get_text().strip()
                 and bool(self.set_lists.get((self.game.id, self.current_set))))
 
@@ -961,7 +1002,7 @@ class BinderView(Gtk.Box):
             heading = Gtk.Box(spacing=6)
             heading.append(Gtk.Label(label=title, xalign=0, hexpand=True,
                                      ellipsize=Pango.EllipsizeMode.END))
-            details = summary(cards)
+            details = summary(cards, self.show_prices)
             done = self.progress(key) if key is not ALL_SETS else None
             if done:
                 details += f" · {done[0]} / {done[1]}"
@@ -983,7 +1024,7 @@ class BinderView(Gtk.Box):
         keys = [key for key, _t, _c in entries]
         self.set_dropdown.set_selected(keys.index(self.current_set))
         self._set_keys = keys
-        self.total_label.set_label(f"{self.game.display_name}: {summary(self.cards)}")
+        self.total_label.set_label(f"{self.game.display_name}: {summary(self.cards, self.show_prices)}")
         self._filling = False
 
     def visible_cards(self) -> list[collection.Card]:
@@ -997,7 +1038,7 @@ class BinderView(Gtk.Box):
             if self.showing_missing:
                 return self.with_missing(
                     cards, self.set_lists[(self.game.id, self.current_set)], self.current_set)
-        return sort_cards(cards, SORTS[self.sort_dropdown.get_selected()][1])
+        return sort_cards(cards, self.sorts[self.sort_dropdown.get_selected()][1])
 
     # --- showing ------------------------------------------------------------
 
@@ -1020,7 +1061,7 @@ class BinderView(Gtk.Box):
             self.heading.set_label("All Cards" if self.current_set is ALL_SETS
                                    else self.current_set)
         owned = [card for card in cards if not missing(card)]
-        text = summary(owned) if owned else ""
+        text = summary(owned, self.show_prices) if owned else ""
         done = self.progress(self.current_set) if self.current_set is not ALL_SETS else None
         if done and not query:
             text += f" · {done[0]} of {done[1]} in the set"
@@ -1199,7 +1240,7 @@ class BinderView(Gtk.Box):
             return collection.update(path, changes), len(changes)
 
         def done(result, error):
-            self.prices_button.set_sensitive(True)
+            self.prices_button.set_sensitive(not self.window.settings.offline)
             if isinstance(error, collection.Busy):
                 self.window.toast(f"{path.name} is open in another program: close it first")
             elif error:
@@ -1253,10 +1294,10 @@ class CardDialog(Adw.Dialog):
         facts = Adw.PreferencesGroup()
         details = " · ".join(part for part in (
             card.rarity, card.language, "1st Edition" if card.edition else "") if part)
-        price = money(card.price)
-        if card.price_date:
+        price = money(card.price) if view.show_prices else ""
+        if price and card.price_date:
             price += f" on {card.price_date}"
-        if card.price is not None and card.quantity > 1:
+        if price and card.price is not None and card.quantity > 1:
             price += f" · {card.quantity}× = {money(card.value)}"
         english = card.english if card.english and card.english != card.name else ""
         for title, value in (("Set", " · ".join(p for p in (card.code, card.set) if p)),

@@ -46,7 +46,8 @@ selling.
 
 The Scan tab only holds what a scan needs: the scanner, the card game and the cards.
 Everything that stays the same from scan to scan (resolution, colours, save folder,
-file name, round corners, collection, raw scans, update check) is in the app menu (☰)
+file name, round corners, collection, raw scans, prices, set lists, offline mode, update
+check) is in the app menu (☰)
 → **Preferences** (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
 
 **Collection**
@@ -225,9 +226,17 @@ Writing the support for a game yourself? See [Adding a card game](#adding-a-card
 
 TCG Scanner only goes online to look up cards, their prices and the card lists of your
 sets (Yugipedia and YGOPRODeck for Yu-Gi-Oh!, TCGdex for Pokémon: the set number or card
-name is sent; pictures of missing Pokémon cards come from TCGdex) and, unless turned off in **Preferences → Check for Updates**, once a day to ask GitHub
-for the latest version. Scans never leave your computer unless you attach them to an
-issue yourself.
+name is sent; pictures of missing Pokémon cards come from TCGdex) and once a day to ask
+GitHub for the latest version. Scans and your collection never leave your computer
+unless you attach them to an issue yourself.
+
+All of this can be turned off in ☰ → **Preferences → Online**:
+- **Prices**: no price lookups; prices are not shown in the Cards tab.
+- **Set Lists**: no card lists of your sets, so no missing cards, progress or ★.
+- **Check for Updates**: no daily question to GitHub.
+- **Offline Mode**: nothing is sent at all. Cards and sets looked up before are still
+  known from the cache; a new card is cut out and its set number read as usual, and you
+  type its name yourself.
 
 ## Contributing
 

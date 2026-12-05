@@ -14,6 +14,7 @@ import re
 import urllib.request
 
 from . import VERSION
+from .games import http
 from .games.http import USER_AGENT
 
 logger = logging.getLogger(__name__)
@@ -36,8 +37,10 @@ def parse_version(text: str) -> tuple[int, ...]:
 def newer_release(current: str = VERSION, timeout: float = 10) -> tuple[str, str] | None:
     """(version, page URL) of the latest release if it is newer than `current`.
 
-    Raises OSError when GitHub cannot be reached.
+    Raises OSError when GitHub cannot be reached or offline mode is on.
     """
+    if http.offline:
+        raise http.Offline(LATEST_API)
     request = urllib.request.Request(
         LATEST_API, headers={"User-Agent": USER_AGENT, "Accept": "application/vnd.github+json"})
     with urllib.request.urlopen(request, timeout=timeout) as response:

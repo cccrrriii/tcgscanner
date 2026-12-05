@@ -67,6 +67,10 @@ class Settings:
     filename_parts: list = field(default_factory=lambda: [["code", True], ["name", True],
                                                           ["rarity", False]])
     check_updates: bool = True
+    # Online: prices and set lists can be turned off; offline sends nothing at all.
+    prices: bool = True
+    set_lists: bool = True  # Cards tab: missing cards, progress and the star
+    offline: bool = False
     last_update_check: float = 0.0
     enhance: int = 0  # index into enhance.LEVELS
 
