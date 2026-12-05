@@ -35,6 +35,8 @@ selling.
   Every name can still be edited before saving.
 - Click a card for a large preview: zoom with the mouse wheel, drag to move,
   arrow keys for the next card.
+- Round corners: cards are cut out with the rounded corners of the real card (Pokémon
+  3.2 mm, Yu-Gi-Oh! 1.5 mm) and saved as PNG with transparent corners. Can be turned off.
 - Rotate a card by 180° or remove it before saving.
 - Optionally keep every raw scan next to your cards.
 - Tells you when a new version is available (once a day, can be turned off).
