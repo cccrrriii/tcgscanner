@@ -111,21 +111,22 @@ RARITIES = [
 # Foil parts by rarity (boxes measured on real cards)
 NAME_BOX = (0.06, 0.045, 0.82, 0.102)
 ART_BOX = (0.12, 0.18, 0.885, 0.706)
-FOIL_NAME = Foil(NAME_BOX, letters=True)
+GOLD_NAME = Foil(NAME_BOX, letters=True, metal="gold")
+SILVER_NAME = Foil(NAME_BOX, letters=True, metal="silver")
 FOIL_ART = Foil(ART_BOX)
 FOILS = {
     "Common": [],
     "Short Print": [],
-    "Rare": [FOIL_NAME],
+    "Rare": [SILVER_NAME],
     "Super Rare": [FOIL_ART],
-    "Ultra Rare": [FOIL_NAME, FOIL_ART],
-    "Ultimate Rare": [FOIL_NAME, FOIL_ART],
-    "Gold Rare": [FOIL_NAME, FOIL_ART],
-    "Ghost Rare": [FOIL_ART],
+    "Ultra Rare": [GOLD_NAME, FOIL_ART],
+    "Ultimate Rare": [GOLD_NAME, FOIL_ART],
+    "Gold Rare": [GOLD_NAME, FOIL_ART],
+    "Ghost Rare": [SILVER_NAME, FOIL_ART],
     "Collector's Rare": [Foil(sparkle=True)],
     "Starlight Rare": [Foil(sparkle=True)],
 }
-FOIL_SECRET = [Foil(NAME_BOX, letters=True, sparkle=True), Foil(ART_BOX, sparkle=True)]
+FOIL_SECRET = [SILVER_NAME, Foil(ART_BOX, sparkle=True)]
 
 
 class YuGiOh(CardGame):
@@ -326,7 +327,7 @@ class YuGiOh(CardGame):
             return FOILS[rarity]
         if "Secret" in rarity:
             return FOIL_SECRET
-        return [FOIL_NAME, FOIL_ART] if "Rare" in rarity else []
+        return [GOLD_NAME, FOIL_ART] if "Rare" in rarity else []
 
     def market_url(self, info: CardInfo) -> str:
         query = urllib.parse.quote_plus(info.english_name or info.name)

@@ -83,7 +83,7 @@ check) is in the app menu (☰)
 - Hover a card (or move to it with the keyboard) and it comes out of its pocket, bigger,
   with name, set number, rarity and price. Where the real card is foil (the name of a
   Rare, the picture of a Super Rare, a reverse holo's frame…), it shines and glitters as
-  it tilts.
+  it tilts. Foil names shine in gold (Ultra Rare) or silver (Rare, Secret Rare).
 - Click a card for everything about it: change quantity, condition, variant, storage,
   for trade and notes (saved into the workbook), open it on Cardmarket, show the image
   file or remove the card from the collection.

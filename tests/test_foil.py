@@ -48,7 +48,11 @@ def test_yugioh_rarities():
     assert [a.letters for a in YUGIOH.foil("Rare")] == [True]
     assert [a.letters for a in YUGIOH.foil("Super Rare")] == [False]
     assert len(YUGIOH.foil("Ultra Rare")) == 2
-    assert all(a.sparkle for a in YUGIOH.foil("Quarter Century Secret Rare"))
+    # Foil names are drawn as metal: gold on Ultra Rares, silver on Rares and Secret Rares.
+    assert [a.metal for a in YUGIOH.foil("Rare")] == ["silver"]
+    assert [a.metal for a in YUGIOH.foil("Ultra Rare")] == ["gold", ""]
+    secret = YUGIOH.foil("Quarter Century Secret Rare")
+    assert [a.metal for a in secret] == ["silver", ""] and secret[1].sparkle
     assert YUGIOH.foil("Starlight Rare")[0].box == (0.0, 0.0, 1.0, 1.0)
 
 
@@ -69,3 +73,15 @@ def test_frame_edges_above_the_name_are_not_letters():
     mask = foil.mask(image, [Foil((0.06, 0.045, 0.82, 0.102), letters=True)])
     assert mask[43, 64] == 255
     assert mask[27, 200] == 0
+
+
+def test_thin_letters_of_a_large_scan():
+    # At 600 dpi a name's strokes are a few pixels wide: found before scaling down.
+    image = card(2040, 1400)
+    box = (0.06, 0.045, 0.82, 0.102)
+    for x in range(200, 1000, 40):
+        image[110:180, x:x + 6] = (40, 60, 90)  # dark, thin, a little apart from the frame
+    mask = foil.mask(image, [Foil(box, letters=True, metal="gold")])
+    scale = foil.MASK_HEIGHT / 2040
+    assert mask[round(145 * scale), round(203 * scale)] > 100
+    assert mask[round(145 * scale), round(222 * scale)] < 50  # frame between strokes

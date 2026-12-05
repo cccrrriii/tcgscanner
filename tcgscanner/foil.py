@@ -14,15 +14,20 @@ import numpy as np
 from .games.base import Foil
 
 MASK_HEIGHT = 600
-LETTER_DISTANCE = 45  # colour distance (Lab) from the frame that makes a letter
+# Colour distance (Lab) from the frame that makes a letter: chosen per card
+# (Otsu) within these limits, as foil letters stand out more on some frames.
+LETTER_DISTANCE = (15, 45)
 
 
 def letters_mask(strip: np.ndarray) -> np.ndarray:
     """Pixels of `strip` (BGR) that differ from its most common colour."""
-    blurred = cv2.GaussianBlur(strip, (3, 3), 0)
+    blurred = cv2.GaussianBlur(strip, (5, 5), 0)
     lab = cv2.cvtColor(blurred, cv2.COLOR_BGR2LAB).astype(np.float32)
     frame = np.median(lab.reshape(-1, 3), axis=0)
-    mask = (np.linalg.norm(lab - frame, axis=2) > LETTER_DISTANCE).astype(np.uint8) * 255
+    distance = np.clip(np.linalg.norm(lab - frame, axis=2), 0, 255).astype(np.uint8)
+    otsu, _ = cv2.threshold(distance, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    low, high = LETTER_DISTANCE
+    mask = (distance > min(high, max(low, otsu))).astype(np.uint8) * 255
     kernel = np.ones((3, 3), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
     # Keep the letters only: not slivers of the frame above and below the name
@@ -43,6 +48,7 @@ def mask(image: np.ndarray, areas: list[Foil]) -> np.ndarray | None:
     """An 8-bit mask, 255 where the card in `image` (BGR or BGRA) is foil."""
     if not areas:
         return None
+    full = image
     h, w = image.shape[:2]
     if h > MASK_HEIGHT:
         image = cv2.resize(image, (round(w * MASK_HEIGHT / h), MASK_HEIGHT),
@@ -55,7 +61,13 @@ def mask(image: np.ndarray, areas: list[Foil]) -> np.ndarray | None:
                           round(area.box[2] * w), round(area.box[3] * h))
         part = np.zeros_like(result)
         if area.letters:
-            part[y0:y1, x0:x1] = letters_mask(colour[y0:y1, x0:x1])
+            # Letter strokes are thin: find them at full size, then scale down.
+            fh, fw = full.shape[:2]
+            fx0, fy0, fx1, fy1 = (round(area.box[0] * fw), round(area.box[1] * fh),
+                                  round(area.box[2] * fw), round(area.box[3] * fh))
+            letters = letters_mask(full[fy0:fy1, fx0:fx1, :3])
+            part[y0:y1, x0:x1] = cv2.resize(letters, (x1 - x0, y1 - y0),
+                                            interpolation=cv2.INTER_AREA)
         else:
             part[y0:y1, x0:x1] = 255
         if area.outside:

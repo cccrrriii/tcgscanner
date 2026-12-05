@@ -34,12 +34,15 @@ class Foil:
     `letters`: only the lettering in the box (a foil name).
     `outside`: everywhere except the box (a reverse holo).
     `sparkle`: glittering points as well as the rainbow (secret rares and up).
+    `metal`: "gold" or "silver" lettering, drawn as polished metal instead of a
+    rainbow (foil letters often scan dark: the foil reflects the light away).
     """
 
     box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
     letters: bool = False
     outside: bool = False
     sparkle: bool = False
+    metal: str = ""
 
 
 @dataclass
