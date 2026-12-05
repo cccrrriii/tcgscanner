@@ -155,8 +155,12 @@ class YuGiOh(CardGame):
                     for wx0, wx1 in windows:
                         line = region[max(0, ly0 - pad):ly1 + pad, max(0, wx0 - pad):wx1 + pad]
                         self._vote_line(line, text, votes)
-                if votes:
+                # One reading alone can be a misread (dark shadows of white
+                # XYZ letters): then the other text colour votes too.
+                if votes and votes.most_common(1)[0][1] >= 2:
                     return [code for code, _ in votes.most_common()]
+            if votes:
+                return [code for code, _ in votes.most_common()]
         # Fallback: OCR whole regions.
         for x0, y0, x1, y1 in CODE_REGIONS:
             region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]

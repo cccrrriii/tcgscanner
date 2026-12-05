@@ -76,10 +76,40 @@ def find_text_lines(
             count, _, stats, _ = cv2.connectedComponentsWithStats(joined)
             for x, y, bw, bh, _area in stats[1:count]:
                 box = (int(x), int(y), int(x + bw), int(y + bh))
-                if (0.6 * text_height <= bh <= 1.8 * text_height and bw >= 2.5 * text_height
-                        and not any(_overlap(box, other) > 0.7 for other in boxes)):
-                    boxes.append(box)
+                if bh > 1.8 * text_height:
+                    # Text touching a dark edge or arrow (Link monsters): look for
+                    # bands of rows inside the blob that are dense like a line.
+                    candidates = _bands(binary, box, text_height)
+                else:
+                    candidates = [box]
+                for box in candidates:
+                    bw, bh = box[2] - box[0], box[3] - box[1]
+                    if (0.6 * text_height <= bh <= 1.8 * text_height and bw >= 2.5 * text_height
+                            and not any(_overlap(box, other) > 0.7 for other in boxes)):
+                        boxes.append(box)
     return sorted(_merge_lines(boxes, text_height), key=lambda b: b[1])
+
+
+def _bands(binary: np.ndarray, box, text_height: float) -> list[tuple[int, int, int, int]]:
+    """Lines of letters inside a larger blob: letter-sized parts grouped by height."""
+    x0, y0, x1, y1 = box
+    if y1 - y0 > 6 * text_height:
+        return []  # artwork, not text with a stray edge
+    count, _, stats, _ = cv2.connectedComponentsWithStats(binary[y0:y1, x0:x1])
+    letters = sorted((y + h / 2, x, y, w, h) for x, y, w, h, _area in stats[1:count]
+                     if 0.5 * text_height <= h <= 1.4 * text_height and w <= 2.5 * text_height)
+    lines: list[list] = []
+    for letter in letters:
+        if lines and letter[0] - lines[-1][-1][0] < 0.35 * text_height:
+            lines[-1].append(letter)
+        else:
+            lines.append([letter])
+    bands = []
+    for line in lines:
+        if len(line) >= 4:
+            bands.append((x0 + min(l[1] for l in line), y0 + min(l[2] for l in line),
+                          x0 + max(l[1] + l[3] for l in line), y0 + max(l[2] + l[4] for l in line)))
+    return bands
 
 
 def _merge_lines(boxes, text_height: float):

@@ -21,3 +21,13 @@ def test_find_text_lines_separates_code_from_text_box():
 def test_merge_lines_joins_gaps_on_same_line():
     merged = ocr._merge_lines([(0, 10, 50, 30), (60, 12, 120, 31), (0, 60, 100, 80)], 20)
     assert sorted(merged) == [(0, 10, 120, 31), (0, 60, 100, 80)]
+
+
+def test_find_text_line_touching_a_dark_edge():
+    """Link monsters: the set code touches the dark outline of the Link arrow."""
+    from pathlib import Path
+
+    crop = cv2.imread(str(Path(__file__).parent / "data" / "link-code.png"))  # BLCR-DE096
+    lines = ocr.find_text_lines(crop, 27.5)
+    assert any(abs(y0 - 44) < 6 and abs(y1 - 74) < 6 and abs(x0 - 98) < 10
+               for x0, y0, x1, y1 in lines), lines
