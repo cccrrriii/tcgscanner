@@ -384,7 +384,14 @@ class Window(Adw.ApplicationWindow):
         if not path.exists():
             self.toast(f"No collection yet: save cards to create {path.name}")
             return
-        Gtk.FileLauncher(file=Gio.File.new_for_path(str(path))).launch(self, None, None)
+        # Show the workbook in the file manager instead of opening it: inside
+        # the Flatpak, opening hands it over through the document portal, which
+        # a sandboxed LibreOffice cannot open, and the lock file LibreOffice
+        # writes there would be invisible to collection.lock_file(), so cards
+        # saved meanwhile could be overwritten. Opened from the file manager,
+        # the office program gets the real path.
+        launcher = Gtk.FileLauncher(file=Gio.File.new_for_path(str(path)))
+        launcher.open_containing_folder(self, None, None)
 
     def _load_owned(self, game) -> None:
         """Read how many of each card the collection holds (in a thread)."""
@@ -500,7 +507,7 @@ class Window(Adw.ApplicationWindow):
         self.collection_row.connect("notify::active", self.on_add_to_collection)
         open_collection = Gtk.Button(icon_name="x-office-spreadsheet-symbolic",
                                      valign=Gtk.Align.CENTER, css_classes=["flat"],
-                                     tooltip_text="Open the Collection",
+                                     tooltip_text="Show the Collection in Its Folder",
                                      action_name="win.open-collection")
         self.collection_row.add_suffix(open_collection)
         group.add(self.collection_row)
@@ -847,7 +854,7 @@ class Window(Adw.ApplicationWindow):
             done, busy = result
             self._show_owned()
             for name, count in done:
-                self.toast(f"{count} card(s) added to {name}", "Open", "win.open-collection")
+                self.toast(f"{count} card(s) added to {name}", "Show", "win.open-collection")
             for name in busy:
                 self.toast(f"{name} is open in another program: close it to add the cards",
                            "Retry", "win.retry-collection", timeout=0)
@@ -870,7 +877,7 @@ class Window(Adw.ApplicationWindow):
             else:
                 self.owned[game.id] = collection.quantities(cards)
                 self._show_owned()
-                self.toast(f"Collection updated: {path.name}", "Open", "win.open-collection")
+                self.toast(f"Collection updated: {path.name}", "Show", "win.open-collection")
 
         self.run_in_thread(work, finished)
 
