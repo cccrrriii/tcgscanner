@@ -254,7 +254,8 @@ All of this can be turned off in ☰ → **Preferences → Online**:
 ## Contributing
 
 Bug reports, scans of other card games and code are all welcome: see
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Ideas for later, like a deck builder and a website,
+are collected in the [roadmap](ROADMAP.md).
 
 ## How it works
 
