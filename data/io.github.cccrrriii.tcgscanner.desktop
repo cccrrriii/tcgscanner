@@ -6,5 +6,5 @@ Icon=io.github.cccrrriii.tcgscanner
 Terminal=false
 Type=Application
 Categories=Graphics;Scanning;
-Keywords=scanner;scan;trading;card;tcg;ccg;collection;yugioh;yu-gi-oh;
+Keywords=scanner;scan;trading;card;tcg;ccg;collection;yugioh;yu-gi-oh;pokemon;pokémon;
 StartupNotify=true

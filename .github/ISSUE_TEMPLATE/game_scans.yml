@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping! The maintainer only owns Yu-Gi-Oh! cards, so support for other
+        Thanks for helping! I mainly collect Yu-Gi-Oh! cards, so support for other
         games depends on real scans from people who own them.
 
         **Before you start:** check the [open game issues](https://github.com/cccrrriii/tcgscanner/issues?q=is%3Aissue+is%3Aopen+label%3A%22new+game%22).
@@ -14,7 +14,7 @@ body:
 
         **How to scan:** put 4 to 9 cards face down on the glass with small gaps, lid open
         (dark background) or closed, 600 dpi. Mix normal, foil/holo and full-art cards if you
-        have them. Open the scan in TCG Scanner (Yu-Gi-Oh! mode is fine, the cards are still
+        have them. Open the scan in TCG Scanner (any game mode is fine, the cards are still
         detected), then click the ⓘ next to **Save Raw Scans Too** → **Show Recent Scans** and
         drag the newest `.jpg` into the field below. Any 600 dpi JPEG or PNG under 25 MB works.
   - type: dropdown

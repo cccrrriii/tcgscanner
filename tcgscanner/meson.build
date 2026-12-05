@@ -22,6 +22,7 @@ python.install_sources(
   'games/__init__.py',
   'games/base.py',
   'games/http.py',
+  'games/pokemon.py',
   'games/yugioh.py',
   subdir: 'tcgscanner/games',
   pure: true,

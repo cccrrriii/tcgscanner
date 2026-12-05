@@ -32,21 +32,35 @@ class NotFound(Exception):
     pass
 
 
-def get_json(url: str, params: dict[str, str], min_interval: float = 0.1):
+def get_json(url: str, params: dict[str, str], min_interval: float = 0.1,
+             max_age: float | None = None):
     """GET `url` with `params`, returning parsed JSON.
 
     Raises NotFound for HTTP 400/404, OSError for network problems.
-    Successful answers and "not found" answers are cached.
+    Successful answers and "not found" answers are cached; with `max_age`
+    (seconds) older answers are fetched again, or still used when offline.
     """
-    full = f"{url}?{urllib.parse.urlencode(params)}"
+    full = f"{url}?{urllib.parse.urlencode(params)}" if params else url
     key = hashlib.sha256(full.encode()).hexdigest()
     cached = cache_dir() / f"{key}.json"
+    stale = None
     if cached.exists():
         data = json.loads(cached.read_text("utf-8"))
-        if data.get("not_found"):
-            raise NotFound(full)
-        return data["body"]
+        if max_age is None or time.time() - cached.stat().st_mtime < max_age:
+            if data.get("not_found"):
+                raise NotFound(full)
+            return data["body"]
+        stale = data
+    try:
+        return _fetch(full, cached, min_interval)
+    except OSError:
+        if stale and not stale.get("not_found"):
+            logger.info("Using an older cached answer for %s", full)
+            return stale["body"]
+        raise
 
+
+def _fetch(full: str, cached: Path, min_interval: float):
     global _last_request
     with _lock:  # be polite to the API: requests are spaced out
         wait = _last_request + min_interval - time.monotonic()

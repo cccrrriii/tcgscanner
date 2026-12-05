@@ -1,0 +1,121 @@
+from pathlib import Path
+
+import cv2
+import numpy as np
+import pytest
+
+from tcgscanner import ocr
+from tcgscanner.games import GAMES, http
+from tcgscanner.games.pokemon import name_similarity, parse_code, parse_number
+
+POKEMON = GAMES["pokemon"]
+DATA = Path(__file__).parent / "data"
+
+
+@pytest.mark.parametrize(
+    "text,expected",
+    [
+        ("094/197", ("094", "197")),
+        ("(c} 094/197 >", ("094", "197")),
+        ("G094/197", ("094", "197")),  # regulation mark in front
+        ("O95 / 197", ("095", "197")),
+        ("TG05/TG30", ("TG05", "TG30")),
+        ("SV001/SV122", ("SV001", "SV122")),
+        ("000/197", None),
+        ("Gewicht: 21,5 kg", None),
+    ],
+)
+def test_parse_number(text, expected):
+    assert parse_number(text) == expected
+
+
+def test_parse_code():
+    assert parse_code("OBF 094/197") == ("OBF", "094", "197")
+    assert parse_code("25/185") == ("", "25", "185")
+    assert parse_code("nonsense") is None
+
+
+def test_name_similarity():
+    assert name_similarity("2Lepumentas 1", "Lepumentas") > 0.8
+    assert name_similarity("Puppance", "Baltoy") < 0.5
+
+
+def card_from_strips(name: str, height: int) -> np.ndarray:
+    """A card image with only the real name and number strips of a 300 dpi scan."""
+    top = cv2.imread(str(DATA / f"pokemon_{name}_top.png"))
+    bottom = cv2.imread(str(DATA / f"pokemon_{name}_bottom.png"))
+    middle = np.full((height - len(top) - len(bottom), top.shape[1], 3), 200, np.uint8)
+    return np.vstack([top, middle, bottom])
+
+
+@pytest.mark.skipif(not ocr.available(), reason="tesseract not installed")
+@pytest.mark.parametrize("name,height,codes", [
+    ("puppance", 1040, ["OBF 094/197"]),
+    ("lepumentas", 1042, ["095/197", "OBF 095/197"]),
+])
+def test_read_codes(name, height, codes):
+    read = POKEMON.read_codes(card_from_strips(name, height))
+    assert read and read[0] in codes
+    assert name_similarity(POKEMON._titles[read[0]], name) > 0.8
+
+
+SETS = [
+    {"id": "sv03", "name": "Obsidian Flames", "cardCount": {"total": 230, "official": 197}},
+    {"id": "xy7", "name": "Ancient Origins", "cardCount": {"total": 100, "official": 98}},
+    {"id": "other", "name": "Same size", "cardCount": {"total": 197, "official": 197}},
+]
+
+
+def set_detail(language, names):
+    return {"id": "sv03", "name": {"en": "Obsidian Flames", "de": "Obsidian Flammen"}.get(
+                language, "Obsidian Flames"),
+            "abbreviation": {"official": "OBF"}, "cardCount": {"official": 197},
+            "cards": [{"id": f"sv03-{n}", "localId": n, "name": name}
+                      for n, name in names.items()]}
+
+
+@pytest.fixture
+def fake_tcgdex(monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
+    english = {"094": "Baltoy", "095": "Claydol"}
+    german = {"094": "Puppance", "095": "Lepumentas"}
+    responses = {
+        "/en/sets": SETS,
+        "/en/sets/sv03": set_detail("en", english),
+        "/de/sets/sv03": set_detail("de", german),
+        "/en/sets/other": {"id": "other", "name": "Same size", "cardCount": {"official": 197},
+                           "cards": [{"id": "other-094", "localId": "94", "name": "Pikachu"}]},
+        "/en/cards/sv03-094": {"name": "Baltoy", "rarity": "Common"},
+        "/en/cards/sv03-095": {"name": "Claydol", "rarity": "Rare"},
+    }
+
+    def get_json(url, params, min_interval=0.1, max_age=None):
+        key = url.split("/v2", 1)[1]
+        if key not in responses:
+            raise http.NotFound(url)
+        return responses[key]
+
+    monkeypatch.setattr(http, "get_json", get_json)
+    POKEMON._titles.clear()
+
+
+def test_lookup_by_abbreviation_and_title(fake_tcgdex):
+    POKEMON._titles["OBFD 094/197"] = "Puppance"
+    info = POKEMON.lookup("OBFD 094/197")
+    assert info.name == "Puppance" and info.language == "de"
+    assert info.code == "OBF 094/197" and info.english_name == "Baltoy"
+    assert info.set_name == "Obsidian Flammen" and info.rarity == "Common"
+    assert POKEMON.filename(info) == "OBF-094-197_Puppance"
+
+
+def test_lookup_without_abbreviation_uses_the_title(fake_tcgdex):
+    # Two sets have 197 cards: the name read from the card decides.
+    POKEMON._titles["94/197"] = "Pikachu"
+    assert POKEMON.lookup("94/197").name == "Pikachu"
+    POKEMON._titles["094/197"] = "Puppanse"
+    assert POKEMON.lookup("094/197").name == "Puppance"
+
+
+def test_lookup_unknown(fake_tcgdex):
+    assert POKEMON.lookup("OBF 250/197") is None
+    assert POKEMON.lookup("TG05/TG30") is None
