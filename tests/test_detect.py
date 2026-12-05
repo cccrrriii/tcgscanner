@@ -112,3 +112,19 @@ def test_refine_corners_finds_the_real_edges():
     coarse = truth + np.array([[-7, -9], [-5, -6], [-3, 4], [-6, 3]], np.float32)
     refined = refine_corners(canvas, coarse, 86 / 59)
     assert np.abs(refined - truth).max() < 1.5
+
+
+def test_cards_touching_in_a_column():
+    # Cards laid edge to edge: the mask sees one long blob, which eroding
+    # cannot part. The second column is shifted a little, as by hand.
+    touching = [
+        ("C-1", (40, 50), 0), ("C-2", (41, 136), 0),
+        ("C-3", (110, 52), 1), ("C-4", (112, 138), 1),
+    ]
+    scan = fake_scan(touching, background=(240, 240, 240), frame=(60, 140, 110))
+    cards = find_cards(scan, YGO.aspect).cards
+    assert len(cards) == 4
+    for card in cards:
+        h, w = card.image.shape[:2]
+        assert w == pytest.approx(697, rel=0.04)
+        assert h / w == pytest.approx(YGO.aspect, rel=0.02)
