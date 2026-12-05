@@ -25,6 +25,17 @@ def letters_mask(strip: np.ndarray) -> np.ndarray:
     mask = (np.linalg.norm(lab - frame, axis=2) > LETTER_DISTANCE).astype(np.uint8) * 255
     kernel = np.ones((3, 3), np.uint8)
     mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
+    # Keep the letters only: not slivers of the frame above and below the name
+    # (flat, at the box's edge), nor long thin lines.
+    height = mask.shape[0]
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(mask)
+    keep = np.zeros(count, bool)
+    for index in range(1, count):
+        _, y, w, h, _ = stats[index]
+        edge = (y == 0 or y + h >= height) and h < 0.35 * height
+        line = h < 0.2 * height and w > 4 * h
+        keep[index] = not edge and not line
+    mask = np.where(keep[labels], 255, 0).astype(np.uint8)
     return cv2.dilate(mask, kernel)
 
 
