@@ -71,6 +71,9 @@ class Settings:
     prices: bool = True
     set_lists: bool = True  # Cards tab: missing cards, progress and the star
     offline: bool = False
+    # Trade list export: offer doubles, and the missing cards as wants.
+    trade_doubles: bool = True
+    trade_wants: bool = True
     last_update_check: float = 0.0
     enhance: int = 0  # index into enhance.LEVELS
 

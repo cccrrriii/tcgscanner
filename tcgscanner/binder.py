@@ -27,7 +27,7 @@ from gi.repository import (
     Pango,
 )
 
-from . import collection, foil
+from . import collection, foil, tradeui
 from .games import GAMES, CardInfo, http
 from .games.base import Foil, SetCard, number_key
 
@@ -790,6 +790,18 @@ class BinderView(Gtk.Box):
                                         tooltip_text="Update Prices")
         self.prices_button.connect("clicked", lambda *_: self.update_prices())
         bar.append(self.prices_button)
+        actions = Gio.SimpleActionGroup()
+        for name, callback in (("export-trade", lambda *_: tradeui.export(self)),
+                               ("compare-trade", lambda *_: tradeui.compare(self))):
+            action = Gio.SimpleAction.new(name, None)
+            action.connect("activate", callback)
+            actions.add_action(action)
+        self.insert_action_group("binder", actions)
+        trade_menu = Gio.Menu()
+        trade_menu.append("Export Trade List…", "binder.export-trade")
+        trade_menu.append("Compare With a Trade List…", "binder.compare-trade")
+        bar.append(Gtk.MenuButton(icon_name="send-to-symbolic", menu_model=trade_menu,
+                                  valign=Gtk.Align.CENTER, tooltip_text="Trade"))
         content.append(bar)
         self._show_online()
 

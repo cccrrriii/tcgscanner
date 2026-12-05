@@ -99,6 +99,15 @@ check) is in the app menu (☰)
   shown.
 - Changes you make to the workbook in Excel or LibreOffice show up when you come back to
   the tab.
+- **Trade** (the share button):
+  - **Export Trade List…** offers the cards you marked “For Trade” in their details
+    (and, if you like, your doubles) and lists the cards missing from your sets as
+    wants. Save it as a file or copy it as text for Discord or any chat.
+  - **Compare With a Trade List…** opens someone else's list and shows what they have
+    that you need, and what you have that they need. Cards match by their printed set
+    number, so a German card does not match an English one.
+  - Nothing is uploaded: you share the file yourself. The format is described in
+    [`tcgscanner/trade.py`](tcgscanner/trade.py).
 
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
