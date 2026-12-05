@@ -156,6 +156,43 @@ class Textures:
         return False
 
 
+class Downloads:
+    """Fetches pictures into the disk cache ahead of time, a few at once."""
+
+    WORKERS = 4
+
+    def __init__(self):
+        self._pending: list[str] = []
+        self._done: set[str] = set()
+        self._running = 0
+        self._lock = threading.Lock()
+
+    def want(self, urls: list[str]):
+        """Download these, in this order, instead of what was wanted before."""
+        with self._lock:
+            self._pending = [url for url in dict.fromkeys(urls) if url not in self._done]
+            starting = max(0, min(self.WORKERS - self._running, len(self._pending)))
+            self._running += starting
+        for _ in range(starting):
+            threading.Thread(target=self._work, daemon=True).start()
+
+    def _work(self):
+        while True:
+            with self._lock:
+                if not self._pending:
+                    self._running -= 1
+                    return
+                url = self._pending.pop(0)
+                self._done.add(url)
+            try:
+                http.get_bytes(url)
+            except OSError as err:  # offline: try again on the next page turn
+                logger.info("Cannot download %s: %s", url, err)
+                with self._lock:
+                    self._done.discard(url)
+                    self._pending.clear()
+
+
 def _scaled_texture(path: str, height: int) -> Gdk.Texture | None:
     if path.startswith("https://"):  # the picture of a missing card
         try:
@@ -323,8 +360,9 @@ class Pocket(Gtk.Widget):
         if card:
             if not missing(card):  # missing cards have no details to open
                 self.set_cursor(Gdk.Cursor.new_from_name("pointer"))
-            if card.image:
-                self.texture = view.textures.get(card.image, THUMB_HEIGHT, self._loaded)
+            image = view.picture(card)
+            if image:
+                self.texture = view.textures.get(image, THUMB_HEIGHT, self._loaded)
             motion = Gtk.EventControllerMotion()
             motion.connect("enter", lambda _c, x, y: view.lift(self, x, y))
             motion.connect("motion", lambda _c, x, y: view.tilt(self, x, y))
@@ -466,13 +504,14 @@ class LiftedCard(Gtk.Widget):
         self.tilt = (0.0, 0.0)
         card = pocket.card
         self.texture = pocket.texture
-        if card.image:
-            large = self.view.textures.get(card.image, LARGE_HEIGHT, self._large_loaded(pocket))
+        image = self.view.picture(card)
+        if image:
+            large = self.view.textures.get(image, LARGE_HEIGHT, self._large_loaded(pocket))
             self.texture = large or self.texture
         self.foil = [] if missing(card) else self.view.game.foil(card.rarity, card.variant)
         self.foil_mask = None
-        if self.foil and card.image:
-            self.foil_mask = self.view.textures.get_foil(card.image, self.foil,
+        if self.foil and image and not image.startswith("https://"):
+            self.foil_mask = self.view.textures.get_foil(image, self.foil,
                                                          self._mask_loaded(pocket))
         self._run(self.progress, 1.0)
 
@@ -672,13 +711,15 @@ class BinderView(Gtk.Box):
         super().__init__(css_classes=["binder"])
         self.window = window
         self.textures = Textures()
+        self.downloads = Downloads()
         self.cards: list[collection.Card] = []
         self.game = next(iter(GAMES.values()))
         self.current_set = ALL_SETS
         self.page = 0  # first page shown
         self.loaded_from: tuple | None = None  # (path, mtime) of the cards shown
         self._loading = False
-        self._reload_again = False
+        # A reload asked for while one runs: None, or whether it was forced.
+        self._reload_again: bool | None = None
         # Card lists of the sets, by (game id, set name): None while unknown
         self.set_lists: dict[tuple[str, str], list[SetCard] | None] = {}
 
@@ -801,7 +842,9 @@ class BinderView(Gtk.Box):
         except OSError:
             stamp = (path, None)
         if self._loading:
-            self._reload_again = self._reload_again or force
+            # Always read again afterwards: the game (and so the path) may
+            # have changed meanwhile.
+            self._reload_again = bool(self._reload_again) or force
             return
         if stamp == self.loaded_from and not force:
             return
@@ -817,9 +860,9 @@ class BinderView(Gtk.Box):
                 cards = []
             self.loaded_from = stamp
             self.set_cards(cards or [])
-            if self._reload_again:
-                self._reload_again = False
-                self.reload(force=True)
+            if self._reload_again is not None:
+                again, self._reload_again = self._reload_again, None
+                self.reload(force=again)
 
         self.window.run_in_thread(work, done)
 
@@ -849,7 +892,8 @@ class BinderView(Gtk.Box):
         def work():
             for key, card in wanted.items():
                 try:
-                    cards = game.set_list(card.code, card.language.lower(), card.card_id)
+                    cards = game.set_list(card.code, card.language.lower(), card.card_id,
+                                          set_name=card.set)
                 except OSError as err:
                     logger.info("No card list for %s: %s", key[1], err)
                     GLib.idle_add(self.set_lists.pop, key, None)  # try again next time
@@ -862,7 +906,8 @@ class BinderView(Gtk.Box):
         self.set_lists[key] = cards
         if key[0] == self.game.id:
             self._fill_sets()
-            if key[1] == self.current_set:
+            # All Cards too: a card whose scan is gone now has a picture.
+            if key[1] == self.current_set or self.current_set is ALL_SETS:
                 self._render()
         return False
 
@@ -874,6 +919,18 @@ class BinderView(Gtk.Box):
 
     def with_missing(self, cards, set_list, set_name):
         return with_missing(self.game, cards, set_list, set_name)
+
+    def picture(self, card: collection.Card) -> str:
+        """The image to show for a card: its saved scan, or the picture from the
+        set's card list if the scan is gone (moved, deleted, never saved)."""
+        image = card.image
+        if image.startswith("https://") or (image and Path(image).is_file()):
+            return image
+        set_list = self.set_lists.get((self.game.id, card.set)) or []
+        number = number_key(self.game.number(card.code))
+        stand_in = next((entry.image for entry in set_list
+                         if number and number_key(entry.number) == number), "")
+        return stand_in or image
 
     def _on_missing_toggled(self, button):
         self.window.settings.show_missing = button.get_active()
@@ -991,6 +1048,21 @@ class BinderView(Gtk.Box):
                                   else f"Pages {self.page + 1}–{last} of {pages}")
         self.previous.set_sensitive(self.page > 0)
         self.next.set_sensitive(self.page + per_view < pages)
+        self._preload(cards)
+
+    def _preload(self, cards: list[collection.Card]):
+        """Load the pages next to the shown ones, and download the other
+        pictures of the set in the background, so turning a page does not
+        wait for the network."""
+        shown = self.pages_per_view * POCKETS
+        start = self.page * POCKETS
+        near = cards[start + shown:start + 2 * shown] + cards[max(0, start - shown):start]
+        for card in near:
+            if image := self.picture(card):
+                self.textures.get(image, THUMB_HEIGHT, lambda _texture: None)
+        ahead = cards[start:] + cards[:start]
+        self.downloads.want([image for card in ahead
+                             if (image := self.picture(card)).startswith("https://")])
 
     def _page(self, cards: list[collection.Card]) -> Gtk.Widget:
         grid = Gtk.Grid(row_homogeneous=True, column_homogeneous=True, row_spacing=10,
@@ -1171,8 +1243,9 @@ class CardDialog(Adw.Dialog):
                               width_request=260, margin_start=18, margin_top=6,
                               margin_bottom=18, valign=Gtk.Align.START)
         picture.set_size_request(260, int(260 * view.aspect))
-        if card.image:
-            texture = view.textures.get(card.image, LARGE_HEIGHT, picture.set_paintable)
+        image = view.picture(card)
+        if image:
+            texture = view.textures.get(image, LARGE_HEIGHT, picture.set_paintable)
             if texture:
                 picture.set_paintable(texture)
 

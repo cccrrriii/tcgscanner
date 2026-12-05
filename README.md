@@ -82,7 +82,9 @@ selling.
   the official picture, Yu-Gi-Oh! with name and number). The sidebar shows how many cards
   of each set you have, and a ★ when the set is complete (secret rares beyond the
   set's official count don't count). Set lists come from Yugipedia and TCGdex and are
-  kept for a week.
+  kept for a week. The pictures of a set's cards are downloaded in the background and
+  kept, so pages turn without waiting. A Pokémon card whose image file is gone (moved or
+  deleted) is shown with the official picture instead.
 - **Update Prices** (the button next to the sorting) fetches today's prices for the cards
   shown.
 - Changes you make to the workbook in Excel or LibreOffice show up when you come back to

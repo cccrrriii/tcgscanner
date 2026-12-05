@@ -252,7 +252,7 @@ class YuGiOh(CardGame):
         parts = parse_code(code)
         return parts[2] if parts else ""
 
-    def set_list(self, code: str, language: str, card_id: str = "",
+    def set_list(self, code: str, language: str, card_id: str = "", set_name: str = "",
                  max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
         parts = parse_code(code)
         if not parts:

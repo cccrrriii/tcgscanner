@@ -132,10 +132,12 @@ class CardGame(ABC):
         """The card's number within its set, from its code ("" if unknown)."""
         return ""
 
-    def set_list(self, code: str, language: str, card_id: str = "",
+    def set_list(self, code: str, language: str, card_id: str = "", set_name: str = "",
                  max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
         """Every card of the set that the card with `code` belongs to, in order
-        (empty if unknown). Raises OSError when offline with nothing cached."""
+        (empty if unknown). `set_name` is the set as the collection names it,
+        which can tell its language. Raises OSError when offline with nothing
+        cached."""
         return []
 
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
