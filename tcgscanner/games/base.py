@@ -27,6 +27,42 @@ class CardInfo:
     card_id: str = ""
 
 
+@dataclass(frozen=True)
+class Foil:
+    """Where a card is foil, as fractions of the card (x0, y0, x1, y1).
+
+    `letters`: only the lettering in the box (a foil name).
+    `outside`: everywhere except the box (a reverse holo).
+    `sparkle`: glittering points as well as the rainbow (secret rares and up).
+    """
+
+    box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+    letters: bool = False
+    outside: bool = False
+    sparkle: bool = False
+
+
+@dataclass
+class SetCard:
+    """One card of a set's list, for showing the cards a collection lacks."""
+
+    number: str  # as printed, e.g. "041" or "TG05"
+    code: str  # the full set code, e.g. "AMDE-DE041" or "OBF 094/197"
+    name: str
+    rarity: str = ""
+    image: str = ""  # URL of a picture of the card, if there is one
+    main: bool = True  # counts towards completing the set (not a secret rare)
+
+
+SET_LIST_AGE = 7 * 24 * 3600  # new cards are added to a set's list for a while
+
+
+def number_key(number: str) -> str:
+    """"094" and "94" are the same card number."""
+    number = number.strip().upper()
+    return number.lstrip("0") or "0" if number.isdigit() else number
+
+
 @dataclass
 class Price:
     """A market price in euros."""
@@ -91,6 +127,20 @@ class CardGame(ABC):
     def market_url(self, info: CardInfo) -> str:
         """A web page where the card can be bought or sold."""
         return ""
+
+    def number(self, code: str) -> str:
+        """The card's number within its set, from its code ("" if unknown)."""
+        return ""
+
+    def set_list(self, code: str, language: str, card_id: str = "",
+                 max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
+        """Every card of the set that the card with `code` belongs to, in order
+        (empty if unknown). Raises OSError when offline with nothing cached."""
+        return []
+
+    def foil(self, rarity: str, variant: str = "") -> list[Foil]:
+        """The foil parts of a card with this rarity (none by default)."""
+        return []
 
     def filename(self, info: CardInfo, parts=DEFAULT_FILENAME) -> str:
         """File name without extension, from the FILENAME_PARTS ids in `parts`."""

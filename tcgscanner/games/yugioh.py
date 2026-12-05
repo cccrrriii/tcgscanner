@@ -20,7 +20,7 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import PRICE_AGE, CardGame, CardInfo, Price
+from .base import PRICE_AGE, SET_LIST_AGE, CardGame, CardInfo, Foil, Price, SetCard
 
 API = "https://db.ygoprodeck.com/api/v7"
 logger = logging.getLogger(__name__)
@@ -104,6 +104,26 @@ RARITIES = [
     "Ghost Rare", "Gold Rare", "Collector's Rare", "Starlight Rare",
     "Quarter Century Secret Rare", "Platinum Secret Rare", "Prismatic Secret Rare",
 ]
+
+
+# Foil parts by rarity (boxes measured on real cards)
+NAME_BOX = (0.06, 0.045, 0.82, 0.102)
+ART_BOX = (0.12, 0.18, 0.885, 0.706)
+FOIL_NAME = Foil(NAME_BOX, letters=True)
+FOIL_ART = Foil(ART_BOX)
+FOILS = {
+    "Common": [],
+    "Short Print": [],
+    "Rare": [FOIL_NAME],
+    "Super Rare": [FOIL_ART],
+    "Ultra Rare": [FOIL_NAME, FOIL_ART],
+    "Ultimate Rare": [FOIL_NAME, FOIL_ART],
+    "Gold Rare": [FOIL_NAME, FOIL_ART],
+    "Ghost Rare": [FOIL_ART],
+    "Collector's Rare": [Foil(sparkle=True)],
+    "Starlight Rare": [Foil(sparkle=True)],
+}
+FOIL_SECRET = [Foil(NAME_BOX, letters=True, sparkle=True), Foil(ART_BOX, sparkle=True)]
 
 
 class YuGiOh(CardGame):
@@ -214,14 +234,58 @@ class YuGiOh(CardGame):
             return None
         return Price(value, dt.date.today().isoformat(), "Cardmarket via YGOPRODeck")
 
+    def number(self, code: str) -> str:
+        parts = parse_code(code)
+        return parts[2] if parts else ""
+
+    def set_list(self, code: str, language: str, card_id: str = "",
+                 max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
+        parts = parse_code(code)
+        if not parts:
+            return []
+        prefix, marker, _ = parts
+        exact = re.compile(rf"{re.escape(prefix)}-{re.escape(marker)}(\d{{3}})")
+        name_property = WIKI_NAMES.get(language)
+        query = f"[[Card number::~{prefix}-{marker}*]]|?Card number|?Set contains|?Rarity"
+        if name_property:
+            query += f"|?Set contains.{name_property}=Name"
+        found: dict[str, SetCard] = {}
+        offset = 0
+        while True:
+            results = self._wiki_ask(f"{query}|limit=500|offset={offset}", max_age)
+            for result in results.values():
+                out = result.get("printouts", {})
+                for printed in out.get("Card number", []):
+                    match = exact.fullmatch(str(printed).upper())
+                    if not match or match.group(1) in found:
+                        continue
+                    english = next((c.get("fulltext", "") for c in out.get("Set contains", [])
+                                    if c.get("fulltext")), "")
+                    english = re.sub(r" \(card\)$", "", english)  # wiki page name
+                    name = next((n for n in out.get("Name", []) if n), "") or english
+                    rarity = next((r.get("fulltext", "") for r in out.get("Rarity", [])
+                                   if r.get("fulltext")), "")
+                    found[match.group(1)] = SetCard(match.group(1), printed.upper(), name, rarity)
+            if len(results) < 500 or offset >= 2000:
+                break
+            offset += 500
+        return [found[number] for number in sorted(found)]
+
+    def foil(self, rarity: str, variant: str = "") -> list[Foil]:
+        if rarity in FOILS:
+            return FOILS[rarity]
+        if "Secret" in rarity:
+            return FOIL_SECRET
+        return [FOIL_NAME, FOIL_ART] if "Rare" in rarity else []
+
     def market_url(self, info: CardInfo) -> str:
         query = urllib.parse.quote_plus(info.english_name or info.name)
         return f"https://www.cardmarket.com/en/YuGiOh/Products/Search?searchString={query}"
 
-    def _wiki_ask(self, query: str) -> dict:
+    def _wiki_ask(self, query: str, max_age: float | None = None) -> dict:
         try:
             data = http.get_json(WIKI, {"action": "ask", "format": "json", "query": query},
-                                 min_interval=0.5)
+                                 min_interval=0.5, max_age=max_age)
         except http.NotFound:
             return {}
         results = data.get("query", {}).get("results") or {}

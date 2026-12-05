@@ -44,6 +44,7 @@ class Settings:
     keep_raw: bool = False
     round_corners: bool = True
     add_to_collection: bool = True
+    show_missing: bool = False  # Cards tab: missing cards of a set in grey
     # Every FILENAME_PARTS id in the user's order, with whether it is used.
     filename_parts: list = field(default_factory=lambda: [["code", True], ["name", True],
                                                           ["rarity", False]])

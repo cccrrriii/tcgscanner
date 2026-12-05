@@ -27,8 +27,9 @@ from gi.repository import (
     Pango,
 )
 
-from . import collection
-from .games import GAMES, CardInfo
+from . import collection, foil
+from .games import GAMES, CardInfo, http
+from .games.base import Foil, SetCard, number_key
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ CSS = """
 .binder-page { background-color: #1d1f25; border-radius: 14px; padding: 14px;
                box-shadow: 0 2px 8px alpha(black, 0.5), inset 0 0 0 1px alpha(white, 0.06); }
 .binder-sidebar { background-color: alpha(black, 0.15); }
+.binder-star { color: #f6d32d; }
 .binder .dim-label, .binder-sidebar .dim-label { opacity: 0.7; }
 """
 
@@ -78,6 +80,37 @@ def summary(cards: list[collection.Card]) -> str:
     return text + (f" · {money(sum(values))}" if values else "")
 
 
+def set_progress(game, cards: list[collection.Card],
+                 set_list: list[SetCard]) -> tuple[int, int]:
+    """(cards of the set you have, cards in the set). Secret rares and other
+    extras beyond the official count don't count."""
+    owned = {number_key(game.number(c.code)) for c in cards if c.quantity > 0}
+    main = [c for c in set_list if c.main]
+    return sum(number_key(c.number) in owned for c in main), len(main)
+
+
+def with_missing(game, cards: list[collection.Card], set_list: list[SetCard],
+                 set_name: str) -> list[collection.Card]:
+    """The set in order, a pocket per number like in a binder: your card, or a
+    grey stand-in where it is missing. Other versions of a card go at the end."""
+    by_number: dict[str, list[collection.Card]] = {}
+    for card in sort_cards(cards, "number"):
+        by_number.setdefault(number_key(game.number(card.code)), []).append(card)
+    pockets, extras = [], []
+    for entry in set_list:
+        owned = by_number.pop(number_key(entry.number), [])
+        if owned:
+            pockets.append(owned[0])
+            extras += owned[1:]
+        else:
+            pockets.append(collection.Card(code=entry.code, name=entry.name, set=set_name,
+                                           rarity=entry.rarity, quantity=0,
+                                           image=entry.image))
+    for owned in by_number.values():
+        extras += owned
+    return pockets + extras
+
+
 class Textures:
     """Card images scaled down for display, loaded in a thread and cached."""
 
@@ -89,7 +122,13 @@ class Textures:
     def get(self, path: str, height: int, ready) -> Gdk.Texture | None:
         """The texture if loaded; otherwise None, and `ready(texture)` is called
         in the main loop once it is (with None if the image is missing)."""
-        key = (path, height)
+        return self._get((path, height), ready, lambda: _scaled_texture(path, height))
+
+    def get_foil(self, path: str, areas: list[Foil], ready) -> Gdk.Texture | None:
+        """The foil mask of a card image, like `get`."""
+        return self._get((path, tuple(areas)), ready, lambda: _foil_texture(path, areas))
+
+    def _get(self, key, ready, load) -> Gdk.Texture | None:
         if key in self._cache:
             return self._cache[key]
         with self._lock:
@@ -97,20 +136,18 @@ class Textures:
                 self._waiting[key].append(ready)
                 return None
             self._waiting[key] = [ready]
-        threading.Thread(target=self._load, args=(key,), daemon=True).start()
+        threading.Thread(target=self._load, args=(key, load), daemon=True).start()
         return None
 
-    def _load(self, key):
-        path, height = key
+    def _load(self, key, load):
         try:
-            pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, -1, height, True)
-        except GLib.Error as err:
-            logger.info("Cannot show %s: %s", path, err.message)
-            pixbuf = None
-        GLib.idle_add(self._loaded, key, pixbuf)
+            texture = load()
+        except Exception:  # a broken image must not break the binder
+            logger.exception("Cannot show %s", key[0])
+            texture = None
+        GLib.idle_add(self._loaded, key, texture)
 
-    def _loaded(self, key, pixbuf):
-        texture = Gdk.Texture.new_for_pixbuf(pixbuf) if pixbuf else None
+    def _loaded(self, key, texture):
         self._cache[key] = texture
         with self._lock:
             callbacks = self._waiting.pop(key, [])
@@ -119,7 +156,92 @@ class Textures:
         return False
 
 
-# PyGObject: `_rect(...)` returns a pointer into the temporary
+def _scaled_texture(path: str, height: int) -> Gdk.Texture | None:
+    if path.startswith("https://"):  # the picture of a missing card
+        try:
+            data = http.get_bytes(path)
+        except OSError as err:
+            logger.info("Cannot download %s: %s", path, err)
+            return None
+        return Gdk.Texture.new_from_bytes(GLib.Bytes.new(data)) if data else None
+    try:
+        pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(path, -1, height, True)
+    except GLib.Error as err:
+        logger.info("Cannot show %s: %s", path, err.message)
+        return None
+    return Gdk.Texture.new_for_pixbuf(pixbuf)
+
+
+def _memory_texture(rgba) -> Gdk.Texture:
+    height, width = rgba.shape[:2]
+    return Gdk.MemoryTexture.new(width, height, Gdk.MemoryFormat.R8G8B8A8,
+                                 GLib.Bytes.new(rgba.tobytes()), width * 4)
+
+
+def _foil_texture(path: str, areas: list[Foil]) -> Gdk.Texture | None:
+    import cv2
+    import numpy as np
+
+    image = cv2.imread(path, cv2.IMREAD_UNCHANGED)
+    if image is None or image.ndim != 3:
+        return None
+    mask = foil.mask(image, areas)
+    if mask is None:
+        return None
+    white = np.full_like(mask, 255)
+    return _memory_texture(np.dstack([white, white, white, mask]))
+
+
+_sparkles: Gdk.Texture | None = None
+
+
+def sparkle_texture() -> Gdk.Texture:
+    """A tile of small coloured glints, for secret rares and up."""
+    global _sparkles
+    if _sparkles is None:
+        import colorsys
+
+        import numpy as np
+
+        size = 96
+        rng = np.random.default_rng(7)
+        yy, xx = np.mgrid[0:size, 0:size]
+        tile = np.zeros((size, size, 4), np.float32)
+        for _ in range(26):
+            x, y = rng.uniform(0, size, 2)
+            radius = rng.uniform(0.6, 1.6)
+            # distance on the tile, wrapping round so the tiles join up
+            dx = (xx - x + size / 2) % size - size / 2
+            dy = (yy - y + size / 2) % size - size / 2
+            glow = np.exp(-(dx ** 2 + dy ** 2) / (2 * radius ** 2))
+            glow += 0.35 * np.exp(-(dx ** 2) / 0.5 - dy ** 2 / (8 * radius ** 2))
+            glow += 0.35 * np.exp(-(dy ** 2) / 0.5 - dx ** 2 / (8 * radius ** 2))
+            r, g, b = colorsys.hsv_to_rgb(rng.uniform(0, 1), 0.35, 1.0)
+            tile[..., 0] = np.maximum(tile[..., 0], glow * r)
+            tile[..., 1] = np.maximum(tile[..., 1], glow * g)
+            tile[..., 2] = np.maximum(tile[..., 2], glow * b)
+            tile[..., 3] = np.maximum(tile[..., 3], glow)
+        alpha = np.clip(tile[..., 3:], 1e-6, 1)
+        rgba = np.concatenate([np.clip(tile[..., :3] / alpha, 0, 1), alpha], axis=2)
+        _sparkles = _memory_texture((rgba * 255).astype(np.uint8))
+    return _sparkles
+
+
+RAINBOW = ["rgba(255,60,90,0.55)", "rgba(255,200,40,0.55)", "rgba(80,255,120,0.55)",
+           "rgba(40,210,255,0.55)", "rgba(150,90,255,0.55)", "rgba(255,60,200,0.55)",
+           "rgba(255,60,90,0.55)"]
+
+
+def _stops(colours: list[tuple[float, str]]) -> list[Gsk.ColorStop]:
+    stops = []
+    for offset, colour in colours:
+        stop = Gsk.ColorStop()
+        stop.offset, stop.color = offset, _rgba(colour)
+        stops.append(stop)
+    return stops
+
+
+# PyGObject: `Graphene.Rect().init(...)` returns a pointer into the temporary
 # object, which can be freed right away. These helpers keep the object.
 
 def _rect(x: float, y: float, width: float, height: float) -> Graphene.Rect:
@@ -138,6 +260,31 @@ def _vec3(x: float, y: float, z: float) -> Graphene.Vec3:
     vec = Graphene.Vec3()
     vec.init(x, y, z)
     return vec
+
+
+_GREY_MATRIX = Graphene.Matrix()
+_GREY_MATRIX.init_from_float([0.299, 0.299, 0.299, 0,
+                              0.587, 0.587, 0.587, 0,
+                              0.114, 0.114, 0.114, 0,
+                              0, 0, 0, 1])
+_GREY_OFFSET = Graphene.Vec4()
+_GREY_OFFSET.init(0.1, 0.1, 0.1, 0)
+
+
+def _push_missing(snapshot):
+    """Draw what follows grey and faint, like a card that is not there."""
+    snapshot.push_opacity(0.45)
+    snapshot.push_color_matrix(_GREY_MATRIX, _GREY_OFFSET)
+
+
+def _pop_missing(snapshot):
+    snapshot.pop()
+    snapshot.pop()
+
+
+def missing(card: collection.Card | None) -> bool:
+    """A card of the set that is not in the collection (shown in grey)."""
+    return card is not None and card.quantity <= 0
 
 
 def _rounded(rect: Graphene.Rect, radius: float) -> Gsk.RoundedRect:
@@ -174,7 +321,8 @@ class Pocket(Gtk.Widget):
         self.texture: Gdk.Texture | None = None
         self.lifted = False
         if card:
-            self.set_cursor(Gdk.Cursor.new_from_name("pointer"))
+            if not missing(card):  # missing cards have no details to open
+                self.set_cursor(Gdk.Cursor.new_from_name("pointer"))
             if card.image:
                 self.texture = view.textures.get(card.image, THUMB_HEIGHT, self._loaded)
             motion = Gtk.EventControllerMotion()
@@ -192,8 +340,9 @@ class Pocket(Gtk.Widget):
             keys = Gtk.EventControllerKey()
             keys.connect("key-pressed", self._on_key)
             self.add_controller(keys)
-            self.update_property([Gtk.AccessibleProperty.LABEL],
-                                 [f"{card.name}, {card.code}, {card.quantity}×"])
+            label = (f"Missing: {card.name}, {card.code}" if missing(card)
+                     else f"{card.name}, {card.code}, {card.quantity}×")
+            self.update_property([Gtk.AccessibleProperty.LABEL], [label])
 
     def _on_focus(self, *_):
         # Only for keyboard focus: a click also focuses the pocket.
@@ -230,6 +379,9 @@ class Pocket(Gtk.Widget):
         if not self.card:
             return
         rect = _card_rect(width, height, self.view.aspect, max(3, width * 0.05))
+        absent = missing(self.card)
+        if absent:
+            _push_missing(snapshot)
         if self.texture:
             # The lifted copy is drawn on top; the pocket keeps a faint shadow of it.
             if self.lifted:
@@ -244,6 +396,8 @@ class Pocket(Gtk.Widget):
                 snapshot.pop()
         else:
             self._draw_placeholder(snapshot, rect)
+        if absent:
+            _pop_missing(snapshot)
         if self.card.quantity > 1:
             self._draw_badge(snapshot, rect)
         if self.has_focus() and not self.lifted:
@@ -292,6 +446,8 @@ class LiftedCard(Gtk.Widget):
         self.view = view
         self.pocket: Pocket | None = None
         self.texture: Gdk.Texture | None = None
+        self.foil: list[Foil] = []
+        self.foil_mask: Gdk.Texture | None = None
         self.progress = 0.0
         self.tilt = (0.0, 0.0)
         target = Adw.CallbackAnimationTarget.new(self._animate)
@@ -313,7 +469,19 @@ class LiftedCard(Gtk.Widget):
         if card.image:
             large = self.view.textures.get(card.image, LARGE_HEIGHT, self._large_loaded(pocket))
             self.texture = large or self.texture
+        self.foil = [] if missing(card) else self.view.game.foil(card.rarity, card.variant)
+        self.foil_mask = None
+        if self.foil and card.image:
+            self.foil_mask = self.view.textures.get_foil(card.image, self.foil,
+                                                         self._mask_loaded(pocket))
         self._run(self.progress, 1.0)
+
+    def _mask_loaded(self, pocket):
+        def ready(texture):
+            if self.pocket is pocket:
+                self.foil_mask = texture
+                self.queue_draw()
+        return ready
 
     def _large_loaded(self, pocket):
         def ready(texture):
@@ -395,12 +563,17 @@ class LiftedCard(Gtk.Widget):
         snapshot.rotate_3d(-ty * TILT_DEGREES * t, _vec3(1, 0, 0))
         snapshot.rotate_3d(tx * TILT_DEGREES * t, _vec3(0, 1, 0))
         snapshot.push_rounded_clip(_rounded(card_rect, radius))
+        absent = missing(pocket.card)
+        if absent:
+            _push_missing(snapshot)
         if self.texture:
             if hasattr(snapshot, "append_scaled_texture"):
                 snapshot.append_scaled_texture(self.texture, Gsk.ScalingFilter.TRILINEAR,
                                                card_rect)
             else:
                 snapshot.append_texture(self.texture, card_rect)
+            if self.foil_mask and hasattr(snapshot, "push_mask"):
+                self._draw_foil(snapshot, card_rect, tx, ty, t)
             # A soft highlight that moves with the tilt, like light on a sleeve.
             highlight = _rect(-w / 2, -h / 2, w, h)
             start = _point(-w / 2 * (1 + tx), -h / 2 * (1 + ty))
@@ -411,6 +584,8 @@ class LiftedCard(Gtk.Widget):
             snapshot.append_linear_gradient(highlight, start, end, stops)
         else:
             snapshot.append_color(_rgba("#2a2d35"), card_rect)
+        if absent:
+            _pop_missing(snapshot)
         snapshot.pop()
         snapshot.restore()
 
@@ -428,6 +603,43 @@ class LiftedCard(Gtk.Widget):
             snapshot.pop()
         snapshot.restore()
 
+    def _draw_foil(self, snapshot, rect: Graphene.Rect, tx: float, ty: float, t: float):
+        """Rainbow, glare and glints where the card is foil; they move as it tilts."""
+        w, h = rect.get_width(), rect.get_height()
+        x, y = rect.get_x(), rect.get_y()
+        strength = t * (0.5 + 0.5 * min(1.0, math.hypot(tx, ty)))
+        # push_mask records the mask first, then what it masks.
+        snapshot.push_mask(Gsk.MaskMode.ALPHA)
+        snapshot.append_texture(self.foil_mask, rect)
+        snapshot.pop()
+        snapshot.push_opacity(strength)
+        snapshot.push_blend(Gsk.BlendMode.SCREEN)
+        snapshot.append_texture(self.texture, rect)
+        snapshot.pop()
+        # Bands of colour across the card, shifted by the tilt
+        shift_x, shift_y = tx * w * 0.5, ty * h * 0.5
+        start = _point(x + shift_x, y + shift_y)
+        end = _point(x + shift_x + w * 0.55, y + shift_y + h * 0.35)
+        snapshot.append_repeating_linear_gradient(
+            rect, start, end, _stops([(i / 6, c) for i, c in enumerate(RAINBOW)]))
+        # A bright glare that runs across as the card turns
+        glare = 0.5 + 0.45 * max(-1.0, min(1.0, tx + ty * 0.5))
+        snapshot.append_linear_gradient(
+            rect, _point(x, y), _point(x + w, y + h),
+            _stops([(max(0.0, glare - 0.18), "rgba(255,255,255,0)"),
+                    (glare, "rgba(255,255,255,0.55)"),
+                    (min(1.0, glare + 0.18), "rgba(255,255,255,0)")]))
+        if any(area.sparkle for area in self.foil):
+            tile = sparkle_texture()
+            size = w / 5
+            offset_x, offset_y = tx * size * 0.6, ty * size * 0.6
+            snapshot.push_repeat(rect, _rect(x + offset_x, y + offset_y, size, size))
+            snapshot.append_texture(tile, _rect(x + offset_x, y + offset_y, size, size))
+            snapshot.pop()
+        snapshot.pop()  # blend
+        snapshot.pop()  # opacity
+        snapshot.pop()  # mask
+
     def _info_layout(self, card: collection.Card) -> Pango.Layout:
         facts = [card.code]
         if card.rarity:
@@ -436,7 +648,9 @@ class LiftedCard(Gtk.Widget):
             facts.append("1st Edition")
         second = " · ".join(facts)
         third = f"{card.quantity}× · {money(card.price)}"
-        if card.price is not None and card.quantity > 1:
+        if missing(card):
+            third = "Not in your collection"
+        elif card.price is not None and card.quantity > 1:
             third += f" each · {money(card.value)}"
         layout = self.create_pango_layout("")
         layout.set_markup(f"<b>{GLib.markup_escape_text(card.name)}</b>\n"
@@ -465,6 +679,8 @@ class BinderView(Gtk.Box):
         self.loaded_from: tuple | None = None  # (path, mtime) of the cards shown
         self._loading = False
         self._reload_again = False
+        # Card lists of the sets, by (game id, set name): None while unknown
+        self.set_lists: dict[tuple[str, str], list[SetCard] | None] = {}
 
         self.append(self._build_sidebar())
         self.append(self._build_content())
@@ -521,6 +737,11 @@ class BinderView(Gtk.Box):
         self.sort_dropdown.set_tooltip_text("Sort")
         self.sort_dropdown.connect("notify::selected", lambda *_: self._show_cards(reset=True))
         bar.append(self.sort_dropdown)
+        self.missing_button = Gtk.ToggleButton(
+            label="Show Missing", valign=Gtk.Align.CENTER,
+            active=bool(getattr(self.window.settings, "show_missing", False)))
+        self.missing_button.connect("toggled", self._on_missing_toggled)
+        bar.append(self.missing_button)
         self.prices_button = Gtk.Button(icon_name="view-refresh-symbolic", valign=Gtk.Align.CENTER,
                                         tooltip_text="Update Prices")
         self.prices_button.connect("clicked", lambda *_: self.update_prices())
@@ -606,6 +827,64 @@ class BinderView(Gtk.Box):
         self.cards = cards
         self._fill_sets()
         self._show_cards(reset=False)
+        self._load_set_lists()
+
+    # --- complete sets --------------------------------------------------------
+
+    def _load_set_lists(self):
+        """Fetch the card lists of the sets in the collection (in a thread;
+        cached for a week), for the progress, the star and the missing cards."""
+        game = self.game
+        wanted = {}
+        for card in self.cards:
+            key = (game.id, card.set)
+            if (card.set and key not in self.set_lists and key not in wanted
+                    and game.number(card.code)):
+                wanted[key] = card
+        if not wanted:
+            return
+        for key in wanted:
+            self.set_lists[key] = None
+
+        def work():
+            for key, card in wanted.items():
+                try:
+                    cards = game.set_list(card.code, card.language.lower(), card.card_id)
+                except OSError as err:
+                    logger.info("No card list for %s: %s", key[1], err)
+                    GLib.idle_add(self.set_lists.pop, key, None)  # try again next time
+                    continue
+                GLib.idle_add(self._set_list_loaded, key, cards)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _set_list_loaded(self, key, cards):
+        self.set_lists[key] = cards
+        if key[0] == self.game.id:
+            self._fill_sets()
+            if key[1] == self.current_set:
+                self._render()
+        return False
+
+    def progress(self, set_name: str) -> tuple[int, int] | None:
+        cards = self.set_lists.get((self.game.id, set_name))
+        if not cards:
+            return None
+        return set_progress(self.game, [c for c in self.cards if c.set == set_name], cards)
+
+    def with_missing(self, cards, set_list, set_name):
+        return with_missing(self.game, cards, set_list, set_name)
+
+    def _on_missing_toggled(self, button):
+        self.window.settings.show_missing = button.get_active()
+        self.window.settings.save()
+        self._show_cards(reset=True)
+
+    @property
+    def showing_missing(self) -> bool:
+        return (self.missing_button.get_active() and self.current_set is not ALL_SETS
+                and not self.search.get_text().strip()
+                and bool(self.set_lists.get((self.game.id, self.current_set))))
 
     def _sets(self) -> list[str]:
         return sorted({card.set for card in self.cards if card.set}, key=str.lower)
@@ -622,8 +901,19 @@ class BinderView(Gtk.Box):
             row.set_key = key
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, margin_top=6,
                           margin_bottom=6, margin_start=6, margin_end=6)
-            box.append(Gtk.Label(label=title, xalign=0, ellipsize=Pango.EllipsizeMode.END))
-            box.append(Gtk.Label(label=summary(cards), xalign=0,
+            heading = Gtk.Box(spacing=6)
+            heading.append(Gtk.Label(label=title, xalign=0, hexpand=True,
+                                     ellipsize=Pango.EllipsizeMode.END))
+            details = summary(cards)
+            done = self.progress(key) if key is not ALL_SETS else None
+            if done:
+                details += f" · {done[0]} / {done[1]}"
+                if done[0] == done[1]:
+                    heading.append(Gtk.Image(icon_name="starred-symbolic",
+                                             css_classes=["binder-star"],
+                                             tooltip_text="Set complete"))
+            box.append(heading)
+            box.append(Gtk.Label(label=details, xalign=0,
                                  css_classes=["dim-label", "caption"]))
             row.set_child(box)
             self.set_list.append(row)
@@ -647,6 +937,9 @@ class BinderView(Gtk.Box):
                      if query in f"{c.name} {c.english} {c.code} {c.set}".lower()]
         elif self.current_set is not ALL_SETS:
             cards = [c for c in cards if c.set == self.current_set]
+            if self.showing_missing:
+                return self.with_missing(
+                    cards, self.set_lists[(self.game.id, self.current_set)], self.current_set)
         return sort_cards(cards, SORTS[self.sort_dropdown.get_selected()][1])
 
     # --- showing ------------------------------------------------------------
@@ -669,7 +962,21 @@ class BinderView(Gtk.Box):
         else:
             self.heading.set_label("All Cards" if self.current_set is ALL_SETS
                                    else self.current_set)
-        self.subheading.set_label(summary(cards) if cards else "")
+        owned = [card for card in cards if not missing(card)]
+        text = summary(owned) if owned else ""
+        done = self.progress(self.current_set) if self.current_set is not ALL_SETS else None
+        if done and not query:
+            text += f" · {done[0]} of {done[1]} in the set"
+            if done[0] == done[1]:
+                text += " · complete ★"
+        self.subheading.set_label(text)
+        # In a set the toggle shows its missing cards; the set's order is fixed then.
+        in_set = self.current_set is not ALL_SETS and not query
+        self.missing_button.set_sensitive(in_set)
+        self.missing_button.set_tooltip_text(
+            "Show the cards of this set you don't have, in grey" if in_set
+            else "Choose a set to see its missing cards")
+        self.sort_dropdown.set_sensitive(not self.showing_missing)
         self.stack.set_visible_child_name("binder" if self.cards else "empty")
         self.nav.set_visible(bool(self.cards))
         pages = max(1, math.ceil(len(cards) / POCKETS))
@@ -774,6 +1081,8 @@ class BinderView(Gtk.Box):
     # --- details and prices ----------------------------------------------------
 
     def show_details(self, card: collection.Card):
+        if missing(card):
+            return
         self.lifted.drop()
         CardDialog(self, card).present(self.window)
 
