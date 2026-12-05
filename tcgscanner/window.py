@@ -250,6 +250,7 @@ class Window(Adw.ApplicationWindow):
         header.pack_start(self.scan_buttons)
         menu = Gio.Menu()
         section = Gio.Menu()
+        section.append("Preferences", "win.preferences")
         section.append("Report a Problem", "app.report")
         section.append("About TCG Scanner", "app.about")
         menu.append_section(None, section)
@@ -261,9 +262,11 @@ class Window(Adw.ApplicationWindow):
         self.title = Gtk.Label(css_classes=["dim-label"], ellipsize=3, max_width_chars=30)
         header.pack_end(self.title)
 
+        # The scan page holds what a scan needs; everything that stays the same
+        # from scan to scan is in the preferences (main menu).
         page = Adw.PreferencesPage()
         page.add(self._build_settings_group())
-        page.add(self._build_save_group())
+        self.preferences = self._build_preferences()
         self.cards_group = Adw.PreferencesGroup(title="Cards")
         self.placeholder = Adw.ActionRow(title="No cards yet", subtitle=TIPS)
         self.placeholder.add_prefix(Gtk.Image(icon_name="scanner-symbolic", pixel_size=32))
@@ -274,8 +277,6 @@ class Window(Adw.ApplicationWindow):
                                   css_classes=["suggested-action"]))
         self.cards_group.set_header_suffix(buttons)
         page.add(self.cards_group)
-        if updates.allowed():
-            page.add(self._build_app_group())
 
         binder.install_css(self.get_display())
         self.binder = binder.BinderView(self)
@@ -315,7 +316,8 @@ class Window(Adw.ApplicationWindow):
                                ("clear", self.on_clear),
                                ("open-collection", self.on_open_collection),
                                ("retry-collection", self.on_retry_collection),
-                               ("show-cards", self.on_show_cards)):
+                               ("show-cards", self.on_show_cards),
+                               ("preferences", lambda *_: self.preferences.present(self))):
             action = Gio.SimpleAction.new(name, None)
             action.connect("activate", callback)
             self.add_action(action)
@@ -465,6 +467,20 @@ class Window(Adw.ApplicationWindow):
         self.game_row.connect("notify::selected", self.on_game_changed)
         group.add(self.game_row)
 
+        return group
+
+    def _build_preferences(self) -> Adw.PreferencesDialog:
+        dialog = Adw.PreferencesDialog(title="Preferences")
+        page = Adw.PreferencesPage(title="General", icon_name="emblem-system-symbolic")
+        page.add(self._build_quality_group())
+        page.add(self._build_save_group())
+        if updates.allowed():
+            page.add(self._build_app_group())
+        dialog.add(page)
+        return dialog
+
+    def _build_quality_group(self) -> Adw.PreferencesGroup:
+        group = Adw.PreferencesGroup(title="Scanning")
         self.dpi_row = Adw.ComboRow(
             title="Resolution",
             subtitle="600 dpi is plenty for most uses",
@@ -533,7 +549,7 @@ class Window(Adw.ApplicationWindow):
 
         self.collection_row = Adw.SwitchRow(
             title="Add to Collection",
-            subtitle="Saved cards go into an Excel file per game in the save folder",
+            subtitle="Saved cards go into an Excel file in the game's folder",
             active=self.settings.add_to_collection,
         )
         self.collection_row.connect("notify::active", self.on_add_to_collection)

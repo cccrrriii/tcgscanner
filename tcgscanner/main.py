@@ -22,6 +22,7 @@ class Application(Adw.Application):
         self.set_accels_for_action("win.open", ["<Control>o"])
         self.set_accels_for_action("win.save", ["<Control><Shift>s"])
         self.set_accels_for_action("app.quit", ["<Control>q"])
+        self.set_accels_for_action("win.preferences", ["<Control>comma"])
         for name, callback in (("about", self.on_about), ("report", self.on_report),
                                ("quit", lambda *_: self.quit())):
             action = Gio.SimpleAction.new(name, None)

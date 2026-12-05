@@ -44,6 +44,11 @@ selling.
 - Optionally keep every raw scan next to your cards.
 - Tells you when a new version is available (once a day, can be turned off).
 
+The Scan tab only holds what a scan needs: the scanner, the card game and the cards.
+Everything that stays the same from scan to scan (resolution, colours, save folder,
+file name, round corners, collection, raw scans, update check) is in the app menu (☰)
+→ **Preferences** (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+
 **Collection**
 - Saved cards are added to an Excel workbook per game in that game's folder
   (`collection-yugioh.xlsx`, `collection-pokemon.xlsx`): set number, name in the card's
@@ -59,7 +64,7 @@ selling.
   Yu-Gi-Oh! from Cardmarket via YGOPRODeck, which has one price for all printings of a
   card, so treat it as a rough guide.
 - While the workbook is open in another program, new cards wait and are added later.
-- The spreadsheet button next to **Add to Collection** shows the workbook in your file
+- The spreadsheet button next to **Preferences → Add to Collection** shows the workbook in your file
   manager; open it from there. (Opened directly from the Flatpak, it would reach the
   office program through the document portal, which a sandboxed LibreOffice cannot open.)
 
@@ -166,8 +171,8 @@ and OCR problems can only be fixed when the scan can be tested.
 1. Open the app menu (☰) → **Report a Problem**. This copies the debug info
    (versions, scanner, last lines of the log) and opens the issue form.
 2. Paste the debug info into the form and describe what happened.
-3. **Attach the raw scan.** The app always keeps your last 3 scans: click the ⓘ next
-   to **Save Raw Scans Too** → **Show Recent Scans** and drag the newest `.jpg` into the
+3. **Attach the raw scan.** The app always keeps your last 3 scans: open ☰ → **Preferences**,
+   click the ⓘ next to **Save Raw Scans Too** → **Show Recent Scans** and drag the newest `.jpg` into the
    issue form. They are stored as high-quality JPEG (5 to 15 MB at 600 dpi), small
    enough for GitHub's 25 MB limit. If a card is read wrongly, say which card it is and
    what the right name, number or rarity is.
@@ -220,7 +225,7 @@ Writing the support for a game yourself? See [Adding a card game](#adding-a-card
 
 TCG Scanner only goes online to look up cards, their prices and the card lists of your
 sets (Yugipedia and YGOPRODeck for Yu-Gi-Oh!, TCGdex for Pokémon: the set number or card
-name is sent; pictures of missing Pokémon cards come from TCGdex) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
+name is sent; pictures of missing Pokémon cards come from TCGdex) and, unless turned off in **Preferences → Check for Updates**, once a day to ask GitHub
 for the latest version. Scans never leave your computer unless you attach them to an
 issue yourself.
 
