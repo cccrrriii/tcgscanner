@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for helping! The maintainer only owns Yu-Gi-Oh! cards, so support for other
+        Thanks for helping! I mainly collect Yu-Gi-Oh! cards, so support for other
         games depends on real scans from people who own them.
 
         **Before you start:** check the [open game issues](https://github.com/cccrrriii/tcgscanner/issues?q=is%3Aissue+is%3Aopen+label%3A%22new+game%22).

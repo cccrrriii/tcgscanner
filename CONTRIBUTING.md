@@ -11,7 +11,7 @@ Problems that cannot be reproduced with a scan can rarely be fixed.
 
 ## 2. Share scans of other card games
 
-The maintainer only owns Yu-Gi-Oh! cards. Every other game needs scans from people who
+I mainly collect Yu-Gi-Oh! cards. Every other game needs scans from people who
 own those cards: see [Help add more card games](README.md#help-add-more-card-games) and
 the [game issues](https://github.com/cccrrriii/tcgscanner/issues?q=is%3Aissue+is%3Aopen+label%3A%22new+game%22).
 Always list the cards on your scan, so the recognition can be checked against them.

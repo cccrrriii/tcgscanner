@@ -141,8 +141,8 @@ flatpak run --command=python3 io.github.cccrrriii.tcgscanner -m tcgscanner.selft
 
 ## Help add more card games
 
-The maintainer only owns Yu-Gi-Oh! cards, so every other game needs scans from people
-who own those cards. Each game has its own issue where scans are collected; the
+I mainly collect Yu-Gi-Oh! cards, so every other game needs scans from people who
+own those cards. Each game has its own issue where scans are collected; the
 recognition is developed and tested with them.
 
 1. Look for your game among the
@@ -217,9 +217,9 @@ replaced by a `git` source with a release tag and commit. See
 ## AI disclosure
 
 This project is developed with the help of an AI assistant (Anthropic's Claude, via
-Claude Code). The AI wrote most of the code, tests and documentation, based on the
-maintainer's ideas and requirements, real scans and feedback from testing the app
-with a real scanner and real cards. If something looks wrong, please open an issue.
+Claude Code). The AI wrote most of the code, tests and documentation, based on my
+ideas and requirements, real scans and my feedback from testing the app with a real
+scanner and real cards. If something looks wrong, please open an issue.
 
 ## License
 
