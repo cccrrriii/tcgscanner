@@ -41,6 +41,22 @@ selling.
 - Optionally keep every raw scan next to your cards.
 - Tells you when a new version is available (once a day, can be turned off).
 
+**Collection**
+- Saved cards are added to an Excel workbook per game in the save folder
+  (`collection-yugioh.xlsx`, `collection-pokemon.xlsx`): set number, name in the card's
+  language and in English, set, rarity, language, 1st edition, quantity, Cardmarket price
+  with its date, value, a Cardmarket link and a link to the card's image.
+- Columns for you to fill in: condition, variant (e.g. holo), storage, for trade, notes.
+- The workbook is yours: edit it in Excel or LibreOffice, sort it, add your own columns.
+  The app only writes its own cells and finds its columns by their headers. An
+  "Overview" sheet adds up cards and value per set.
+- Set the quantity per card before saving; the app shows how many you already have.
+  Scanning a card again raises its quantity instead of adding a row.
+- Prices: Pokémon from Cardmarket via TCGdex (for normal and holo / reverse holo cards);
+  Yu-Gi-Oh! from Cardmarket via YGOPRODeck, which has one price for all printings of a
+  card, so treat it as a rough guide.
+- While the workbook is open in another program, new cards wait and are added later.
+
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
 
@@ -80,7 +96,7 @@ flatpak run io.github.cccrrriii.tcgscanner
 ### Run from source
 
 Needs Python 3.11+, GTK 4, libadwaita 1.5+, PyGObject, OpenCV for Python, NumPy,
-Tesseract (with English data) and optionally python-sane.
+openpyxl, Tesseract (with English data) and optionally python-sane.
 
 ```bash
 python3 -m tcgscanner
@@ -169,8 +185,8 @@ Writing the support for a game yourself? See [Adding a card game](#adding-a-card
 
 ## Privacy
 
-TCG Scanner only goes online to look up cards (Yugipedia and YGOPRODeck for Yu-Gi-Oh!,
-TCGdex for Pokémon: the set number is sent) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
+TCG Scanner only goes online to look up cards and their prices (Yugipedia and
+YGOPRODeck for Yu-Gi-Oh!, TCGdex for Pokémon: the set number or card name is sent) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
 for the latest version. Scans never leave your computer unless you attach them to an
 issue yourself.
 
@@ -188,6 +204,7 @@ Bug reports, scans of other card games and code are all welcome: see
 | OCR (Tesseract) | `tcgscanner/ocr.py` |
 | Read the set number, look up the card, build the file name | `tcgscanner/games/` |
 | Colour enhancement | `tcgscanner/enhance.py` |
+| Collection workbooks (openpyxl) | `tcgscanner/collection.py` |
 | Glue between the steps | `tcgscanner/pipeline.py` |
 | User interface (GTK 4, libadwaita) | `tcgscanner/window.py`, `preview.py` |
 

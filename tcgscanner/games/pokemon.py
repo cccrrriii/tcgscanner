@@ -14,6 +14,7 @@ import locale
 import logging
 import re
 import unicodedata
+import urllib.parse
 from collections import Counter
 
 import cv2
@@ -21,7 +22,7 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import CardGame, CardInfo
+from .base import PRICE_AGE, CardGame, CardInfo, Price
 
 API = "https://api.tcgdex.net/v2"
 logger = logging.getLogger(__name__)
@@ -134,6 +135,7 @@ class Pokemon(CardGame):
     card_size_mm = (63.0, 88.0)
     corner_radius_mm = 3.2  # 1/8 inch
     rarities = RARITIES
+    variants = ["Normal", "Holo", "Reverse Holo"]
 
     def __init__(self):
         # Card name read by read_codes, by code: lookup uses it to pick the
@@ -259,7 +261,33 @@ class Pokemon(CardGame):
             language=language,
             english_name=english.get("name", card.get("name", "")),
             rarities=[rarity] if rarity else [],
+            card_id=card["id"],
         )
+
+    def price(self, info: CardInfo, variant: str = "",
+              max_age: float | None = PRICE_AGE) -> Price | None:
+        """Cardmarket trend price from TCGdex. Cardmarket lists foil prices
+        separately ("holo"); they apply to holo and reverse holo cards."""
+        if not info.card_id:
+            return None
+        try:
+            card = http.get_json(f"{API}/en/cards/{info.card_id}", {}, max_age=max_age)
+        except http.NotFound:
+            return None
+        market = (card.get("pricing") or {}).get("cardmarket") or {}
+        foil = variant.lower() in ("holo", "reverse holo")
+        keys = ["trend-holo", "avg30-holo", "trend", "avg30"] if foil else \
+            ["trend", "avg30", "trend-holo", "avg30-holo"]
+        for key in keys:
+            value = market.get(key)
+            if isinstance(value, (int, float)) and value > 0:
+                return Price(float(value), str(market.get("updated", ""))[:10],
+                             "Cardmarket via TCGdex")
+        return None
+
+    def market_url(self, info: CardInfo) -> str:
+        query = urllib.parse.quote_plus(info.english_name or info.name)
+        return f"https://www.cardmarket.com/en/Pokemon/Products/Search?searchString={query}"
 
     def _candidate_sets(self, abbreviation: str, total: str) -> list[dict]:
         """Sets the number can belong to: same official card count, and the

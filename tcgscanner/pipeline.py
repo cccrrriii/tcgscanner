@@ -14,6 +14,7 @@ import numpy as np
 
 from .detect import find_cards
 from .enhance import enhance
+from . import collection
 from .games import CardGame, CardInfo
 
 logger = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ class CardResult:
     filename: str = ""
     message: str = ""
     game: CardGame | None = None
+    first_edition: bool | None = None
     _enhanced: dict = field(default_factory=dict, repr=False, compare=False)
 
     def enhanced(self, strength: float, rounded: bool = False) -> np.ndarray:
@@ -50,6 +52,19 @@ class CardResult:
         if self.info and self.game:
             return self.game.filename(self.info, parts)
         return self.filename
+
+    def collection_card(self, quantity: int, image: Path | None) -> collection.Card | None:
+        """This card as a row of the collection; None if it was not identified."""
+        if not self.info:
+            return None
+        info = self.info
+        return collection.Card(
+            code=info.code, name=info.name, english=info.english_name, set=info.set_name,
+            rarity=info.rarity, language=info.language.upper(),
+            edition=bool(self.first_edition), quantity=quantity,
+            market=self.game.market_url(info) if self.game else "",
+            image=str(image) if image else "",
+        )
 
     def rotate(self) -> None:
         self.image = cv2.rotate(self.image, cv2.ROTATE_180)
@@ -94,6 +109,8 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
             result.image, result.code = candidate, candidates[0]
             break
     logger.debug("Card %d: OCR candidates %s", index, candidates)
+    if candidates:
+        result.first_edition = game.read_first_edition(result.image)
     if not candidates:
         logger.info("Card %d: no set code read", index)
         result.filename = f"card-{index:02d}"

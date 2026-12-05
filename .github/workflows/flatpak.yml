@@ -15,7 +15,7 @@ jobs:
       - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-opencv python3-numpy python3-pil python3-pytest \
+          sudo apt-get install -y python3-opencv python3-numpy python3-pil python3-pytest python3-openpyxl \
             tesseract-ocr fonts-dejavu-core appstream desktop-file-utils meson
       - name: Unit tests
         run: python3 -m pytest -v

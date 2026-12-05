@@ -24,7 +24,7 @@ Run from a checkout with the system packages (Arch names, other distributions si
 
 ```bash
 sudo pacman -S python-gobject gtk4 libadwaita python-opencv python-numpy python-pillow \
-  python-pytest tesseract tesseract-data-eng sane
+  python-openpyxl python-pytest tesseract tesseract-data-eng sane
 # For scanning from source you also need python-sane (pip or your distribution);
 # without it the app can still open image files.
 python3 -m tcgscanner          # the app
