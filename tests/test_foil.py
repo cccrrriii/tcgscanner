@@ -59,3 +59,13 @@ def test_pokemon_rarities_and_variants():
     assert not holo.outside and holo.box != (0.0, 0.0, 1.0, 1.0)
     assert POKEMON.foil("Rare", "Holo") == [holo]
     assert POKEMON.foil("Special illustration rare")[0].sparkle
+
+
+def test_frame_edges_above_the_name_are_not_letters():
+    # A Link monster's frame: its dark top edge reaches into the name box.
+    image = card(560, 400)  # name box: y 25-57, x 24-328
+    image[25:29, 24:328] = 20  # the frame's edge, at the top of the box
+    image[35:52, 60:68] = 235  # a letter
+    mask = foil.mask(image, [Foil((0.06, 0.045, 0.82, 0.102), letters=True)])
+    assert mask[43, 64] == 255
+    assert mask[27, 200] == 0

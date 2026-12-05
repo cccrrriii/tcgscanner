@@ -298,28 +298,32 @@ class Pokemon(CardGame):
         parts = parse_code(code)
         return parts[1] if parts else ""
 
-    def set_list(self, code: str, language: str, card_id: str = "",
+    def set_list(self, code: str, language: str, card_id: str = "", set_name: str = "",
                  max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
         if not card_id:  # e.g. a row typed into the workbook: find the card first
             found = self.lookup(code)
             card_id = found.card_id if found else ""
-            language = found.language if found else language
+            language = language or (found.language if found else "")
         if "-" not in card_id:
             return []
         set_id = card_id.rsplit("-", 1)[0]
-        language = language if language in LANGUAGES else "en"
-        detail = self._set(set_id, language, max_age) or self._set(set_id, "en", max_age)
+        language = self._set_language(set_id, language, set_name, max_age)
+        english = self._set(set_id, "en", max_age)
+        detail = self._set(set_id, language, max_age) if language != "en" else english
+        detail = detail or english
         if not detail:
             return []
-        abbreviation = ((self._set(set_id, "en", max_age).get("abbreviation") or {})
-                        .get("official", ""))
+        abbreviation = (english.get("abbreviation") or {}).get("official", "")
         official = (detail.get("cardCount") or {}).get("official") or 0
+        # TCGdex lacks some translated pictures: the English one stands in.
+        english_images = {str(card.get("localId", "")): card.get("image") or ""
+                          for card in english.get("cards", [])}
         cards = []
         for card in detail.get("cards", []):
             number = str(card.get("localId", ""))
             if not number:
                 continue
-            image = card.get("image") or ""
+            image = card.get("image") or english_images.get(number, "")
             cards.append(SetCard(
                 number=number,
                 code=format_code(abbreviation, number, str(official or "?")),
@@ -327,6 +331,45 @@ class Pokemon(CardGame):
                 image=f"{image}/low.png" if image else "",
                 main=not official or (number.isdigit() and int(number) <= official)))
         return cards
+
+    def search(self, query: str, language: str, limit: int = 60) -> list:
+        from ..deck import DeckCard
+
+        language = language if language in LANGUAGES else "en"
+        params = {"name": query, "pagination:page": "1", "pagination:itemsPerPage": str(limit)}
+        try:
+            data = http.get_json(f"{API}/{language}/cards", params, max_age=SET_LIST_AGE)
+        except http.NotFound:
+            return []
+        cards = [DeckCard(id=card["id"], name=card.get("name", ""),
+                          image=f"{card['image']}/low.png" if card.get("image") else "")
+                 for card in data if isinstance(card, dict) and card.get("id")]
+        needle = query.lower()
+        # Names that start with the query first, then printings with a picture.
+        return sorted(cards, key=lambda c: (not c.name.lower().startswith(needle),
+                                            not c.image))
+
+    def deck_details(self, card):
+        if card.kind:
+            return card
+        detail = self._card(card.id, "en")
+        if not detail:
+            return card
+        category = detail.get("category", "")
+        if category == "Pokemon":
+            card.kind = "Pokemon-basic" if detail.get("stage") == "Basic" else "Pokemon"
+        else:
+            card.kind = category
+        # TCGdex calls basic energy "Normal" (special energy is "Special").
+        card.basic_energy = (category == "Energy"
+                             and detail.get("energyType") in ("Normal", "Basic"))
+        card.english_name = detail.get("name", "")
+        card.number = str(detail.get("localId", ""))
+        set_id = (detail.get("set") or {}).get("id", "")
+        if set_id:
+            card.set_code = ((self._set(set_id, "en").get("abbreviation") or {})
+                             .get("official", ""))
+        return card
 
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         if rarity in FULL_ART:
@@ -359,6 +402,18 @@ class Pokemon(CardGame):
             if matching:
                 return matching
         return sets
+
+    def _set_language(self, set_id: str, language: str, set_name: str,
+                      max_age: float | None) -> str:
+        """The language of the set's card list: the one whose set name is the
+        name in the collection (a row may lack its language or have the wrong
+        one), else `language`, else English."""
+        language = language if language in LANGUAGES else ""
+        if set_name:
+            for candidate in dict.fromkeys([language or "en", *LANGUAGES]):
+                if (self._set(set_id, candidate, max_age).get("name") or "") == set_name:
+                    return candidate
+        return language or "en"
 
     def _set(self, set_id: str, language: str, max_age: float | None = SET_LIST_AGE) -> dict:
         try:

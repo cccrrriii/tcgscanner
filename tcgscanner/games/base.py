@@ -132,11 +132,23 @@ class CardGame(ABC):
         """The card's number within its set, from its code ("" if unknown)."""
         return ""
 
-    def set_list(self, code: str, language: str, card_id: str = "",
+    def set_list(self, code: str, language: str, card_id: str = "", set_name: str = "",
                  max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
         """Every card of the set that the card with `code` belongs to, in order
-        (empty if unknown). Raises OSError when offline with nothing cached."""
+        (empty if unknown). `set_name` is the set as the collection names it,
+        which can tell its language. Raises OSError when offline with nothing
+        cached."""
         return []
+
+    def search(self, query: str, language: str, limit: int = 60) -> list:
+        """Cards whose name contains `query`, as deck.DeckCard, names in
+        `language` where the database has them. Raises OSError when offline."""
+        return []
+
+    def deck_details(self, card):
+        """`card` (a deck.DeckCard) with what the deck rules and the export
+        need, looked up if the search did not give it."""
+        return card
 
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         """The foil parts of a card with this rarity (none by default)."""

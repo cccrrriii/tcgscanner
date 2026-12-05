@@ -38,11 +38,24 @@ selling.
 - Round corners: cards are cut out with the rounded corners of the real card (Pokémon
   3.2 mm, Yu-Gi-Oh! 1.5 mm) and saved as PNG with transparent corners. Can be turned off.
 - Rotate a card by 180° or remove it before saving.
+- Each game gets its own folder in the folder you save to (`TCGScanner/yugioh`,
+  `TCGScanner/pokemon`), made when its first card is saved, so choosing a game by
+  mistake leaves no empty folder behind.
+- Every saved PNG carries the card's details (game, set number, name, set, rarity,
+  language, 1st edition) inside the file. Opening such a PNG with the open button names
+  the card at once, without reading it again and without internet. The format is
+  described in [`tcgscanner/pngmeta.py`](tcgscanner/pngmeta.py).
 - Optionally keep every raw scan next to your cards.
 - Tells you when a new version is available (once a day, can be turned off).
 
+The Scan tab only holds what a scan needs: the scanner, the card game and the cards.
+Everything that stays the same from scan to scan (resolution, colours, save folder,
+file name, round corners, collection, raw scans, prices, set lists, offline mode, update
+check) is in the app menu (☰)
+→ **Preferences** (<kbd>Ctrl</kbd>+<kbd>,</kbd>).
+
 **Collection**
-- Saved cards are added to an Excel workbook per game in the save folder
+- Saved cards are added to an Excel workbook per game in that game's folder
   (`collection-yugioh.xlsx`, `collection-pokemon.xlsx`): set number, name in the card's
   language and in English, set, rarity, language, 1st edition, quantity, Cardmarket price
   with its date, value, a Cardmarket link and a link to the card's image.
@@ -56,7 +69,7 @@ selling.
   Yu-Gi-Oh! from Cardmarket via YGOPRODeck, which has one price for all printings of a
   card, so treat it as a rough guide.
 - While the workbook is open in another program, new cards wait and are added later.
-- The spreadsheet button next to **Add to Collection** shows the workbook in your file
+- The spreadsheet button next to **Preferences → Add to Collection** shows the workbook in your file
   manager; open it from there. (Opened directly from the Flatpak, it would reach the
   office program through the document portal, which a sandboxed LibreOffice cannot open.)
 
@@ -79,11 +92,40 @@ selling.
   the official picture, Yu-Gi-Oh! with name and number). The sidebar shows how many cards
   of each set you have, and a ★ when the set is complete (secret rares beyond the
   set's official count don't count). Set lists come from Yugipedia and TCGdex and are
-  kept for a week.
+  kept for a week. The pictures of a set's cards are downloaded in the background and
+  kept, so pages turn without waiting. A Pokémon card whose image file is gone (moved or
+  deleted) is shown with the official picture instead.
 - **Update Prices** (the button next to the sorting) fetches today's prices for the cards
   shown.
 - Changes you make to the workbook in Excel or LibreOffice show up when you come back to
   the tab.
+- **Trade** (the share button):
+  - **Export Trade List…** offers the cards you marked “For Trade” in their details
+    (and, if you like, your doubles) and lists the cards missing from your sets as
+    wants. Save it as a file or copy it as text for Discord or any chat.
+  - **Compare With a Trade List…** opens someone else's list and shows what they have
+    that you need, and what you have that they need. Cards match by their printed set
+    number, so a German card does not match an English one.
+  - Nothing is uploaded: you share the file yourself. The format is described in
+    [`tcgscanner/trade.py`](tcgscanner/trade.py).
+
+**Decks tab**
+
+![The Decks tab: a deck, the rule check and the card search](data/screenshots/decks.png)
+
+- Build decks from a search over **all** cards of the game, not only yours. Cards you
+  own are shown in colour, the others in grey, and every card says how many you own.
+- The deck rules are checked as you go: Yu-Gi-Oh! 40–60 cards in the Main Deck, up to
+  15 in the Extra and Side Deck, 3 copies, the current TCG banlist; Pokémon exactly
+  60 cards, 4 copies of a name (any printing), at least one Basic Pokémon.
+- Extra Deck monsters go to the Extra Deck by themselves; the arrows move a card
+  between Main and Side Deck.
+- Export: **Save as .ydk** (Yu-Gi-Oh! simulators and deck sites), **Copy Deck List**
+  (for Pokémon in the form Pokémon TCG Live imports) and **Copy Missing Cards**, the
+  cards you still need.
+- Decks are saved as small files in the game's folder (`decks/`). Searches need the
+  internet; YGOPRODeck does not have German names for the newest Yu-Gi-Oh! cards yet,
+  those show in English.
 
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
@@ -161,8 +203,8 @@ and OCR problems can only be fixed when the scan can be tested.
 1. Open the app menu (☰) → **Report a Problem**. This copies the debug info
    (versions, scanner, last lines of the log) and opens the issue form.
 2. Paste the debug info into the form and describe what happened.
-3. **Attach the raw scan.** The app always keeps your last 3 scans: click the ⓘ next
-   to **Save Raw Scans Too** → **Show Recent Scans** and drag the newest `.jpg` into the
+3. **Attach the raw scan.** The app always keeps your last 3 scans: open ☰ → **Preferences**,
+   click the ⓘ next to **Save Raw Scans Too** → **Show Recent Scans** and drag the newest `.jpg` into the
    issue form. They are stored as high-quality JPEG (5 to 15 MB at 600 dpi), small
    enough for GitHub's 25 MB limit. If a card is read wrongly, say which card it is and
    what the right name, number or rarity is.
@@ -215,14 +257,23 @@ Writing the support for a game yourself? See [Adding a card game](#adding-a-card
 
 TCG Scanner only goes online to look up cards, their prices and the card lists of your
 sets (Yugipedia and YGOPRODeck for Yu-Gi-Oh!, TCGdex for Pokémon: the set number or card
-name is sent; pictures of missing Pokémon cards come from TCGdex) and, unless turned off in **App → Check for Updates**, once a day to ask GitHub
-for the latest version. Scans never leave your computer unless you attach them to an
-issue yourself.
+name is sent; pictures of missing Pokémon cards come from TCGdex) and once a day to ask
+GitHub for the latest version. Scans and your collection never leave your computer
+unless you attach them to an issue yourself.
+
+All of this can be turned off in ☰ → **Preferences → Online**:
+- **Prices**: no price lookups; prices are not shown in the Cards tab.
+- **Set Lists**: no card lists of your sets, so no missing cards, progress or ★.
+- **Check for Updates**: no daily question to GitHub.
+- **Offline Mode**: nothing is sent at all. Cards and sets looked up before are still
+  known from the cache; a new card is cut out and its set number read as usual, and you
+  type its name yourself.
 
 ## Contributing
 
 Bug reports, scans of other card games and code are all welcome: see
-[CONTRIBUTING.md](CONTRIBUTING.md).
+[CONTRIBUTING.md](CONTRIBUTING.md). Ideas for later, like a deck builder and a website,
+are collected in the [roadmap](ROADMAP.md).
 
 ## How it works
 

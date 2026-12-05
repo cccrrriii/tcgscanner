@@ -141,6 +141,82 @@ def _split_blob(contour, shape, aspect: float, tolerance: float, min_area: float
     return found
 
 
+# Brightness (0-255) by which the line between two touching cards must stand out.
+RIDGE_CONTRAST = 6
+
+
+def _split_row(rect, gray: np.ndarray, mask: np.ndarray, aspect: float, tolerance: float):
+    """Separate cards that lie in a row with no gap the mask could see.
+
+    The blob is then as wide as one card and two to four cards long. It is cut
+    across where the scan is brightest near each expected border: the hairline
+    of background between the cards, or their light edges. Returns minimum-area
+    rectangles of the cards, or [] if the blob is not such a row. Each piece is
+    fitted to the foreground inside it, as cards in a row rarely line up exactly.
+    """
+    (_, _), (rw, rh), _ = rect
+    long_side, short_side = max(rw, rh), min(rw, rh)
+    if short_side < 10:
+        return []
+    for piece in (short_side * aspect, short_side / aspect):  # stacked, side by side
+        count = round(long_side / piece)
+        if not 2 <= count <= 4 or abs(long_side / count - piece) / piece > tolerance:
+            continue
+        # The blob straightened, its long side along x.
+        box = cv2.boxPoints(rect).astype(np.float32)
+        if np.linalg.norm(box[1] - box[0]) < np.linalg.norm(box[2] - box[1]):
+            box = np.roll(box, -1, axis=0)
+        length, width = int(round(long_side)), int(round(short_side))
+        target = np.float32([[0, 0], [length, 0], [length, width], [0, width]])
+        to_row = cv2.getPerspectiveTransform(box, target)
+        row = cv2.warpPerspective(gray, to_row, (length, width), flags=cv2.INTER_LINEAR)
+        # Middle half of the width only: a neighbouring card's corner can reach in.
+        profile = row[width // 4: width - width // 4].mean(axis=0).astype(np.float32)
+        # A thin bright line (the cards' light edges, a hairline of background)
+        # is brighter than both sides; the edge of a light area such as a text
+        # box is not.
+        side = max(2, int(piece * 0.03))
+        padded = np.pad(profile, side + 1, mode="edge")
+        sums = np.concatenate([[0], np.cumsum(padded)])
+        index = np.arange(len(profile)) + side + 1
+        before = (sums[index - 1] - sums[index - 1 - side]) / side
+        after = (sums[index + 1 + side] - sums[index + 2]) / side
+        ridge = profile - np.maximum(before, after)
+        cuts = [0.0]
+        for index in range(1, count):
+            expected = index * length / count
+            low = int(max(cuts[-1] + piece * 0.5, expected - piece * 0.12))
+            high = int(min(length - piece * 0.5, expected + piece * 0.12))
+            if high <= low:
+                return []
+            best = low + int(np.argmax(ridge[low:high + 1]))
+            cuts.append(float(best) if ridge[best] >= RIDGE_CONTRAST else expected)
+        cuts.append(float(length))
+        back = np.linalg.inv(to_row)
+        rects = []
+        for start, end in zip(cuts, cuts[1:]):
+            corners = np.float32([[start, 0], [end, 0], [end, width], [start, width]])
+            polygon = cv2.perspectiveTransform(corners[None], back)[0]
+            rects.append(_fit_foreground(polygon, mask))
+        return rects
+    return []
+
+
+def _fit_foreground(polygon: np.ndarray, mask: np.ndarray):
+    """Minimum-area rectangle of the largest foreground region inside `polygon`."""
+    inside = np.zeros_like(mask)
+    cv2.fillPoly(inside, [np.round(polygon).astype(np.int32)], 255)
+    contours, _ = cv2.findContours(cv2.bitwise_and(mask, inside), cv2.RETR_EXTERNAL,
+                                   cv2.CHAIN_APPROX_SIMPLE)
+    fallback = cv2.minAreaRect(polygon)
+    if not contours:
+        return fallback
+    largest = max(contours, key=cv2.contourArea)
+    if cv2.contourArea(largest) < 0.5 * fallback[1][0] * fallback[1][1]:
+        return fallback
+    return cv2.minAreaRect(largest)
+
+
 def warp_card(image: np.ndarray, corners: np.ndarray, aspect: float) -> np.ndarray:
     """Cut out the quadrilateral `corners` and map it to an exact card rectangle."""
     tl, tr, br, bl = corners
@@ -277,7 +353,13 @@ def find_cards(
         if _card_like(rect, area, aspect, aspect_tolerance):
             rects = [rect]
         else:
-            rects = _split_blob(contour, mask.shape, aspect, aspect_tolerance, min_area)
+            rects = []
+            if area / (rect[1][0] * rect[1][1] or 1) >= 0.8:
+                # Cards in a row without a visible gap (eroding cannot part them)
+                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+                rects = _split_row(rect, gray, mask, aspect, aspect_tolerance)
+            if not rects:
+                rects = _split_blob(contour, mask.shape, aspect, aspect_tolerance, min_area)
             if not rects and area > 0.03 * total_area:
                 rejected_large += 1
         for (cx, cy), size, angle in rects:

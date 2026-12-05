@@ -37,6 +37,8 @@ CODE_REGIONS = [
 ]
 # Height of the set code's capital letters as a fraction of the card height.
 CODE_TEXT_HEIGHT = 0.0135
+# Width of a set code such as "AMDE-DE022" in letter heights.
+CODE_WIDTH = 10
 # Bottom left, below the text box: passcode, then "1st Edition" in the card's
 # language ("1. Auflage", "1ère Édition", "1a Edizione", "1a Edición"...).
 EDITION_REGION = (0.02, 0.940, 0.55, 0.990)
@@ -144,18 +146,15 @@ class YuGiOh(CardGame):
                 # Read each line of small text on its own, so the effect text
                 # below the code cannot confuse the OCR.
                 for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
-                    line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
-                    # A light median filter removes the fine texture of foil
-                    # and holo frames that otherwise ends up in the letters.
-                    attempts = [(line, 7), (line, 8),
-                                (cv2.medianBlur(line, 3), 7), (cv2.medianBlur(line, 3), 8)]
-                    for image, psm in attempts:
-                        parts = parse_code(ocr.read_text(
-                            image, psm=psm, whitelist=WHITELIST, text=text, target_height=110,
-                        ))
-                        if parts:
-                            votes[format_code(parts)] += 1
-                            break
+                    windows = [(lx0, lx1)]
+                    if lx1 - lx0 > CODE_WIDTH * 1.2 * text_height:
+                        # Shading next to the code (the artwork's lower edge) can
+                        # join its line: also read just the line's ends.
+                        width = int(CODE_WIDTH * text_height)
+                        windows += [(lx1 - width, lx1), (lx0, lx0 + width)]
+                    for wx0, wx1 in windows:
+                        line = region[max(0, ly0 - pad):ly1 + pad, max(0, wx0 - pad):wx1 + pad]
+                        self._vote_line(line, text, votes)
                 if votes:
                     return [code for code, _ in votes.most_common()]
         # Fallback: OCR whole regions.
@@ -169,6 +168,21 @@ class YuGiOh(CardGame):
             if votes:
                 break
         return [code for code, _ in votes.most_common()]
+
+    @staticmethod
+    def _vote_line(line: np.ndarray, text: str, votes: Counter[str]) -> None:
+        """Add the set codes read in one line of text to `votes`."""
+        # A light median filter removes the fine texture of foil and holo
+        # frames that otherwise ends up in the letters. Every attempt votes: a
+        # single reading can mistake one letter for two ("BLCR" as "BUECR").
+        attempts = [(line, 7), (line, 8),
+                    (cv2.medianBlur(line, 3), 7), (cv2.medianBlur(line, 3), 8)]
+        for image, psm in attempts:
+            parts = parse_code(ocr.read_text(
+                image, psm=psm, whitelist=WHITELIST, text=text, target_height=110,
+            ))
+            if parts:
+                votes[format_code(parts)] += 1
 
     def read_first_edition(self, card: np.ndarray) -> bool | None:
         h, w = card.shape[:2]
@@ -238,7 +252,7 @@ class YuGiOh(CardGame):
         parts = parse_code(code)
         return parts[2] if parts else ""
 
-    def set_list(self, code: str, language: str, card_id: str = "",
+    def set_list(self, code: str, language: str, card_id: str = "", set_name: str = "",
                  max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
         parts = parse_code(code)
         if not parts:
@@ -270,6 +284,38 @@ class YuGiOh(CardGame):
                 break
             offset += 500
         return [found[number] for number in sorted(found)]
+
+    def search(self, query: str, language: str, limit: int = 60) -> list:
+        from ..deck import DeckCard
+
+        found: dict[str, DeckCard] = {}
+        # YGOPRODeck has German, French, Italian and Portuguese names, but not
+        # yet for the newest cards: search those languages and English.
+        languages = ([language] if language in ("de", "fr", "it", "pt") else []) + ["en"]
+        for lang in languages:
+            params = {"fname": query, "num": str(limit), "offset": "0"}
+            if lang != "en":
+                params["language"] = lang
+            try:
+                data = http.get_json(f"{API}/cardinfo.php", params, max_age=SET_LIST_AGE)
+            except http.NotFound:
+                continue
+            for card in data.get("data", []):
+                key = str(card.get("id", ""))
+                if not key or key in found:
+                    continue
+                images = card.get("card_images") or [{}]
+                ban = (card.get("banlist_info") or {}).get("ban_tcg", "")
+                found[key] = DeckCard(
+                    id=key, name=card.get("name", ""), kind=card.get("frameType", ""),
+                    image=images[0].get("image_url_small", ""),
+                    english_name=card.get("name", "") if lang == "en" else "",
+                    limit={"Forbidden": 0, "Banned": 0, "Limited": 1,
+                           "Semi-Limited": 2}.get(ban))
+        needle = query.lower()
+        cards = sorted(found.values(), key=lambda c: (not c.name.lower().startswith(needle),
+                                                      c.name.lower()))
+        return cards[:limit]
 
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         if rarity in FOILS:
