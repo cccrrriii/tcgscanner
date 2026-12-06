@@ -8,6 +8,7 @@ can overlap the neighbouring pockets.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import math
 import re
@@ -61,6 +62,18 @@ def card_number(code: str) -> tuple[int, str]:
 
 def money(value: float | None) -> str:
     return "–" if value is None else f"{value:,.2f} €".replace(",", " ").replace(".", ",")
+
+
+def parse_money(text: str) -> float | None:
+    """A price as typed: "12,50", "12.50 €", "1.234,50"; None if it is none."""
+    text = text.replace("€", "").replace(" ", "").strip()
+    if "," in text:  # German: the comma is the decimal mark
+        text = text.replace(".", "").replace(",", ".")
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return round(value, 2) if value >= 0 else None
 
 
 def sort_cards(cards: list[collection.Card], how: str) -> list[collection.Card]:
@@ -269,6 +282,13 @@ def sparkle_texture() -> Gdk.Texture:
 RAINBOW = ["rgba(255,60,90,0.55)", "rgba(255,200,40,0.55)", "rgba(80,255,120,0.55)",
            "rgba(40,210,255,0.55)", "rgba(150,90,255,0.55)", "rgba(255,60,200,0.55)",
            "rgba(255,60,90,0.55)"]
+
+
+# Polished metal for foil lettering: light and shade, repeating across the name.
+METALS = {
+    "gold": ["#8a6512", "#f7e08a", "#c99a2e", "#fff4c2", "#b0811f", "#8a6512"],
+    "silver": ["#80858e", "#f2f4f7", "#a9aeb7", "#ffffff", "#9298a2", "#80858e"],
+}
 
 
 def _stops(colours: list[tuple[float, str]]) -> list[Gsk.ColorStop]:
@@ -488,6 +508,8 @@ class LiftedCard(Gtk.Widget):
         self.texture: Gdk.Texture | None = None
         self.foil: list[Foil] = []
         self.foil_mask: Gdk.Texture | None = None
+        self.metal: str = ""  # colour of foil lettering
+        self.metal_mask: Gdk.Texture | None = None
         self.progress = 0.0
         self.tilt = (0.0, 0.0)
         target = Adw.CallbackAnimationTarget.new(self._animate)
@@ -510,17 +532,25 @@ class LiftedCard(Gtk.Widget):
         if image:
             large = self.view.textures.get(image, LARGE_HEIGHT, self._large_loaded(pocket))
             self.texture = large or self.texture
-        self.foil = [] if missing(card) else self.view.game.foil(card.rarity, card.variant)
-        self.foil_mask = None
-        if self.foil and image and not image.startswith("https://"):
-            self.foil_mask = self.view.textures.get_foil(image, self.foil,
-                                                         self._mask_loaded(pocket))
+        areas = [] if missing(card) else self.view.game.foil(card.rarity, card.variant)
+        # Rainbow where the card is foil; polished metal where its lettering is.
+        self.foil = [area for area in areas if not area.metal]
+        lettering = [area for area in areas if area.metal]
+        self.metal = lettering[0].metal if lettering else ""
+        self.foil_mask = self.metal_mask = None
+        if image and not image.startswith("https://"):
+            if self.foil:
+                self.foil_mask = self.view.textures.get_foil(
+                    image, self.foil, self._mask_loaded(pocket, "foil_mask"))
+            if lettering:
+                self.metal_mask = self.view.textures.get_foil(
+                    image, lettering, self._mask_loaded(pocket, "metal_mask"))
         self._run(self.progress, 1.0)
 
-    def _mask_loaded(self, pocket):
+    def _mask_loaded(self, pocket, attribute: str):
         def ready(texture):
             if self.pocket is pocket:
-                self.foil_mask = texture
+                setattr(self, attribute, texture)
                 self.queue_draw()
         return ready
 
@@ -615,6 +645,8 @@ class LiftedCard(Gtk.Widget):
                 snapshot.append_texture(self.texture, card_rect)
             if self.foil_mask and hasattr(snapshot, "push_mask"):
                 self._draw_foil(snapshot, card_rect, tx, ty, t)
+            if self.metal_mask and hasattr(snapshot, "push_mask"):
+                self._draw_metal(snapshot, card_rect, tx, ty, t)
             # A soft highlight that moves with the tilt, like light on a sleeve.
             highlight = _rect(-w / 2, -h / 2, w, h)
             start = _point(-w / 2 * (1 + tx), -h / 2 * (1 + ty))
@@ -678,6 +710,34 @@ class LiftedCard(Gtk.Widget):
             snapshot.append_texture(tile, _rect(x + offset_x, y + offset_y, size, size))
             snapshot.pop()
         snapshot.pop()  # blend
+        snapshot.pop()  # opacity
+        snapshot.pop()  # mask
+
+    def _draw_metal(self, snapshot, rect: Graphene.Rect, tx: float, ty: float, t: float):
+        """Foil lettering as polished gold or silver, with a shine that moves as
+        the card tilts. Drawn over the scan: there, foil letters often come out
+        dark, because the foil reflects the scanner's light away."""
+        w, h = rect.get_width(), rect.get_height()
+        x, y = rect.get_x(), rect.get_y()
+        snapshot.push_mask(Gsk.MaskMode.ALPHA)
+        snapshot.append_texture(self.metal_mask, rect)
+        snapshot.pop()
+        snapshot.push_opacity(t)
+        # Bands of light and shade across the letters, shifted by the tilt
+        shift = (tx + ty * 0.5) * w * 0.4
+        start = _point(x + shift, y)
+        end = _point(x + shift + w * 0.35, y + h * 0.12)
+        snapshot.append_repeating_linear_gradient(
+            rect, start, end, _stops([(i / (len(colours) - 1), c)
+                                      for colours in [METALS[self.metal]]
+                                      for i, c in enumerate(colours)]))
+        # A bright glint that runs along the name as the card turns
+        glint = 0.5 + 0.45 * max(-1.0, min(1.0, tx + ty * 0.5))
+        snapshot.append_linear_gradient(
+            rect, _point(x, y), _point(x + w, y + h * 0.3),
+            _stops([(max(0.0, glint - 0.08), "rgba(255,255,255,0)"),
+                    (glint, "rgba(255,255,255,0.8)"),
+                    (min(1.0, glint + 0.08), "rgba(255,255,255,0)")]))
         snapshot.pop()  # opacity
         snapshot.pop()  # mask
 
@@ -1237,6 +1297,8 @@ class BinderView(Gtk.Box):
         def work():
             changes, failed = [], 0
             for card in cards:
+                if card.own_price:
+                    continue  # entered by the user: leave it
                 info = CardInfo(card.name, card.code, set_name=card.set, rarity=card.rarity,
                                 language=card.language.lower(), english_name=card.english,
                                 card_id=card.card_id)
@@ -1247,7 +1309,7 @@ class BinderView(Gtk.Box):
                     continue
                 if price:
                     changes.append((card, {"price": price.value, "price_date": price.date}))
-            if failed == len(cards):
+            if failed and failed == len([c for c in cards if not c.own_price]):
                 raise OSError("the price database is not reachable")
             return collection.update(path, changes), len(changes)
 
@@ -1307,8 +1369,13 @@ class CardDialog(Adw.Dialog):
         details = " · ".join(part for part in (
             card.rarity, card.language, "1st Edition" if card.edition else "") if part)
         price = money(card.price) if view.show_prices else ""
-        if price and card.price_date:
-            price += f" on {card.price_date}"
+        if price and card.own_price:
+            price += f" · your price, {card.price_date.removesuffix(collection.OWN_PRICE)}"
+        elif price:
+            if card.price_date:
+                price += f" on {card.price_date}"
+            if view.game.price_note:
+                price += f" ({view.game.price_note})"
         if price and card.price is not None and card.quantity > 1:
             price += f" · {card.quantity}× = {money(card.value)}"
         english = card.english if card.english and card.english != card.name else ""
@@ -1341,6 +1408,13 @@ class CardDialog(Adw.Dialog):
         mine.add(self.trade)
         self.notes = Adw.EntryRow(title="Notes", text=card.notes)
         mine.add(self.notes)
+        # Your own price, e.g. read on Cardmarket for this very printing.
+        self.price = Adw.EntryRow(
+            title="Your Price (€)", visible=view.show_prices,
+            text=f"{card.price:.2f}".replace(".", ",") if card.own_price else "",
+            tooltip_text="For this printing, e.g. from Cardmarket. Kept when prices are "
+                         "updated; leave empty to use the looked-up price again.")
+        mine.add(self.price)
         page.add(mine)
 
         actions = Adw.PreferencesGroup()
@@ -1411,6 +1485,14 @@ class CardDialog(Adw.Dialog):
         for key, value in new.items():
             if value != getattr(card, key):
                 fields[key] = value
+        text = self._value(self.price)
+        if text:
+            price = parse_money(text)
+            if price is not None and not (card.own_price and price == card.price):
+                fields["price"] = price
+                fields["price_date"] = dt.date.today().isoformat() + collection.OWN_PRICE
+        elif card.own_price:  # emptied: back to the looked-up price
+            fields["price"], fields["price_date"] = None, ""
         return fields
 
     def _on_closed(self, *_):

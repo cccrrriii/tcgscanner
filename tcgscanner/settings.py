@@ -61,6 +61,7 @@ class Settings:
     folder: str = ""
     keep_raw: bool = False
     round_corners: bool = True
+    image_format: str = "png"  # saved cards: "png" (lossless) or "jpg" (smaller)
     add_to_collection: bool = True
     show_missing: bool = False  # Cards tab: missing cards of a set in grey
     # Every FILENAME_PARTS id in the user's order, with whether it is used.

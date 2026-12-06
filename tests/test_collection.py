@@ -131,3 +131,23 @@ def test_card_id_column(tmp_path):
     path = collection.path_for(tmp_path, "pokemon")
     cards = collection.add(path, [card("OBF 094/197", card_id="sv03-094", edition=False)])
     assert cards[0].card_id == "sv03-094"
+
+
+def test_own_price_is_kept(tmp_path):
+    path = collection.path_for(tmp_path, "yugioh")
+    [saved] = collection.add(path, [card(rarity="Collector's Rare")])
+    own = "2026-12-06" + collection.OWN_PRICE
+    [saved] = collection.update(path, [(saved, {"price": 12.5, "price_date": own})])
+    assert saved.price == 12.5 and saved.own_price and saved.price_date == own
+
+    # A price update or scanning the card again does not overwrite it …
+    [saved] = collection.update(path, [(saved, {"price": 0.29, "price_date": "2026-12-07"})])
+    assert saved.price == 12.5 and saved.own_price
+    [saved] = collection.add(path, [card(rarity="Collector's Rare", price=0.29)])
+    assert saved.quantity == 2 and saved.price == 12.5 and saved.own_price
+
+    # … but emptying it brings the looked-up price back with the next update.
+    [saved] = collection.update(path, [(saved, {"price": None, "price_date": ""})])
+    assert saved.price is None and not saved.own_price
+    [saved] = collection.update(path, [(saved, {"price": 0.29, "price_date": "2026-12-07"})])
+    assert saved.price == 0.29 and saved.price_date == "2026-12-07"

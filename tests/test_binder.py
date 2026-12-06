@@ -89,3 +89,10 @@ def test_pokemon_numbers_and_secret_rares():
     owned = [card("94/197")]  # older codes have no leading zeros
     assert binder.set_progress(POKEMON, owned, cards) == (1, 1)
     assert not binder.missing(binder.with_missing(POKEMON, owned, cards, "OBF")[0])
+
+
+def test_parse_money():
+    assert binder.parse_money("12,50") == 12.5
+    assert binder.parse_money("12.50 €") == 12.5
+    assert binder.parse_money("1.234,5") == 1234.5
+    assert binder.parse_money("abc") is None and binder.parse_money("-3") is None

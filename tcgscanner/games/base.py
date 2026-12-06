@@ -34,12 +34,15 @@ class Foil:
     `letters`: only the lettering in the box (a foil name).
     `outside`: everywhere except the box (a reverse holo).
     `sparkle`: glittering points as well as the rainbow (secret rares and up).
+    `metal`: "gold" or "silver" lettering, drawn as polished metal instead of a
+    rainbow (foil letters often scan dark: the foil reflects the light away).
     """
 
     box: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
     letters: bool = False
     outside: bool = False
     sparkle: bool = False
+    metal: str = ""
 
 
 @dataclass
@@ -117,6 +120,9 @@ class CardGame(ABC):
         """Whether the upright card is marked as 1st edition; None if the game
         has no such mark or it could not be read."""
         return None
+
+    # Shown next to looked-up prices when they are not for the exact printing.
+    price_note = ""
 
     def price(self, info: CardInfo, variant: str = "",
               max_age: float | None = PRICE_AGE) -> Price | None:
