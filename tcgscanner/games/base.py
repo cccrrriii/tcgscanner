@@ -121,6 +121,9 @@ class CardGame(ABC):
         has no such mark or it could not be read."""
         return None
 
+    # Shown next to looked-up prices when they are not for the exact printing.
+    price_note = ""
+
     def price(self, info: CardInfo, variant: str = "",
               max_age: float | None = PRICE_AGE) -> Price | None:
         """The card's current market price, or None if unknown. Raises OSError

@@ -69,7 +69,10 @@ check) is in the app menu (☰)
   Scanning a card again raises its quantity instead of adding a row.
 - Prices: Pokémon from Cardmarket via TCGdex (for normal and holo / reverse holo cards);
   Yu-Gi-Oh! from Cardmarket via YGOPRODeck, which has one price for all printings of a
-  card, so treat it as a rough guide.
+  card: the lowest, so a Collector's or Secret Rare is worth more. Enter **Your Price**
+  for such a card in its details (e.g. read on Cardmarket): it is marked "(own)" in the
+  workbook's price date and kept when prices are updated. Leave it empty to go back to
+  the looked-up price.
 - While the workbook is open in another program, new cards wait and are added later.
 - The spreadsheet button next to **Preferences → Add to Collection** shows the workbook in your file
   manager; open it from there. (Opened directly from the Flatpak, it would reach the
@@ -87,7 +90,7 @@ check) is in the app menu (☰)
   Rare, the picture of a Super Rare, a reverse holo's frame…), it shines and glitters as
   it tilts. Foil names shine in gold (Ultra Rare) or silver (Rare, Secret Rare).
 - Click a card for everything about it: change quantity, condition, variant, storage,
-  for trade and notes (saved into the workbook), open it on Cardmarket, show the image
+  for trade, notes and your own price (saved into the workbook), open it on Cardmarket, show the image
   file or remove the card from the collection.
 - **Show Missing**: in a set, every card has its own pocket by its number, as in a
   binder sorted by set number; the cards you don't have are shown in grey (Pokémon with

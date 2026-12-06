@@ -25,6 +25,10 @@ CARDS = "Cards"
 OVERVIEW = "Overview"
 CONDITIONS = ["Mint", "Near Mint", "Excellent", "Good", "Light Played", "Played", "Poor"]
 MAX_ROWS = 10000  # rows covered by the drop-down lists
+# A price the user entered: its date in the workbook ends with this, and price
+# updates leave it alone. The price database knows one price per card, not per
+# printing, so for rare printings the user's own price is the better one.
+OWN_PRICE = " (own)"
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,10 @@ class Card:
     def key(self) -> tuple:
         """The same card in the same printing: scanning it again adds to its quantity."""
         return (self.code.upper(), self.rarity.lower(), self.language.lower(), self.edition)
+
+    @property
+    def own_price(self) -> bool:
+        return self.price_date.endswith(OWN_PRICE)
 
     @property
     def value(self) -> float | None:
@@ -241,8 +249,10 @@ def update(path: Path, changes: list[tuple[Card, dict]]) -> list[Card]:
             continue
         for key, value in fields.items():
             if key == "price":
-                _write_price(sheet, columns, row, Card(card.code, price=value,
-                                                      price_date=fields.get("price_date", "")))
+                new = Card(card.code, price=value, price_date=fields.get("price_date", ""))
+                if new.price is not None and not new.own_price and _own_price(sheet, columns, row):
+                    continue  # the user's own price stays
+                _write_price(sheet, columns, row, new)
             elif key == "quantity":
                 sheet.cell(row, columns["quantity"]).value = int(value)
             elif key in EDITABLE:
@@ -402,7 +412,7 @@ def _merge_row(sheet, columns, row: int, card: Card) -> None:
         target = sheet.cell(row, columns[key])
         if not target.value and getattr(card, key):
             target.value = getattr(card, key)
-    if card.price is not None:
+    if card.price is not None and not _own_price(sheet, columns, row):
         _write_price(sheet, columns, row, card)
     if card.image and not sheet.cell(row, columns["image"]).value:
         _link(sheet.cell(row, columns["image"]), Path(card.image).as_uri(), Path(card.image).name)
@@ -412,12 +422,21 @@ def _merge_row(sheet, columns, row: int, card: Card) -> None:
         sheet.cell(row, columns["card_id"]).value = card.card_id
 
 
+def _own_price(sheet, columns, row: int) -> bool:
+    return str(sheet.cell(row, columns["price_date"]).value or "").endswith(OWN_PRICE)
+
+
 def _write_price(sheet, columns, row: int, card: Card) -> None:
     price = sheet.cell(row, columns["price"])
     price.value = card.price
     price.number_format = EURO
-    if card.price is not None:
-        _date(sheet.cell(row, columns["price_date"]), card.price_date or dt.date.today().isoformat())
+    date = sheet.cell(row, columns["price_date"])
+    if card.price is None:
+        date.value = None
+    elif card.own_price:
+        date.value = card.price_date  # text: the marker must stay
+    else:
+        _date(date, card.price_date or dt.date.today().isoformat())
 
 
 def _link(cell, url: str, text: str) -> None:

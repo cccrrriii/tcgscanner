@@ -236,6 +236,8 @@ class YuGiOh(CardGame):
                 info.name, info.language = name, language
         return info
 
+    price_note = "lowest of all printings"
+
     def price(self, info: CardInfo, variant: str = "",
               max_age: float | None = PRICE_AGE) -> Price | None:
         """Cardmarket price from YGOPRODeck. It is the same for every printing

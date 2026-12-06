@@ -8,6 +8,7 @@ can overlap the neighbouring pockets.
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import math
 import re
@@ -61,6 +62,18 @@ def card_number(code: str) -> tuple[int, str]:
 
 def money(value: float | None) -> str:
     return "–" if value is None else f"{value:,.2f} €".replace(",", " ").replace(".", ",")
+
+
+def parse_money(text: str) -> float | None:
+    """A price as typed: "12,50", "12.50 €", "1.234,50"; None if it is none."""
+    text = text.replace("€", "").replace(" ", "").strip()
+    if "," in text:  # German: the comma is the decimal mark
+        text = text.replace(".", "").replace(",", ".")
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return round(value, 2) if value >= 0 else None
 
 
 def sort_cards(cards: list[collection.Card], how: str) -> list[collection.Card]:
@@ -1284,6 +1297,8 @@ class BinderView(Gtk.Box):
         def work():
             changes, failed = [], 0
             for card in cards:
+                if card.own_price:
+                    continue  # entered by the user: leave it
                 info = CardInfo(card.name, card.code, set_name=card.set, rarity=card.rarity,
                                 language=card.language.lower(), english_name=card.english,
                                 card_id=card.card_id)
@@ -1294,7 +1309,7 @@ class BinderView(Gtk.Box):
                     continue
                 if price:
                     changes.append((card, {"price": price.value, "price_date": price.date}))
-            if failed == len(cards):
+            if failed and failed == len([c for c in cards if not c.own_price]):
                 raise OSError("the price database is not reachable")
             return collection.update(path, changes), len(changes)
 
@@ -1354,8 +1369,13 @@ class CardDialog(Adw.Dialog):
         details = " · ".join(part for part in (
             card.rarity, card.language, "1st Edition" if card.edition else "") if part)
         price = money(card.price) if view.show_prices else ""
-        if price and card.price_date:
-            price += f" on {card.price_date}"
+        if price and card.own_price:
+            price += f" · your price, {card.price_date.removesuffix(collection.OWN_PRICE)}"
+        elif price:
+            if card.price_date:
+                price += f" on {card.price_date}"
+            if view.game.price_note:
+                price += f" ({view.game.price_note})"
         if price and card.price is not None and card.quantity > 1:
             price += f" · {card.quantity}× = {money(card.value)}"
         english = card.english if card.english and card.english != card.name else ""
@@ -1388,6 +1408,13 @@ class CardDialog(Adw.Dialog):
         mine.add(self.trade)
         self.notes = Adw.EntryRow(title="Notes", text=card.notes)
         mine.add(self.notes)
+        # Your own price, e.g. read on Cardmarket for this very printing.
+        self.price = Adw.EntryRow(
+            title="Your Price (€)", visible=view.show_prices,
+            text=f"{card.price:.2f}".replace(".", ",") if card.own_price else "",
+            tooltip_text="For this printing, e.g. from Cardmarket. Kept when prices are "
+                         "updated; leave empty to use the looked-up price again.")
+        mine.add(self.price)
         page.add(mine)
 
         actions = Adw.PreferencesGroup()
@@ -1458,6 +1485,14 @@ class CardDialog(Adw.Dialog):
         for key, value in new.items():
             if value != getattr(card, key):
                 fields[key] = value
+        text = self._value(self.price)
+        if text:
+            price = parse_money(text)
+            if price is not None and not (card.own_price and price == card.price):
+                fields["price"] = price
+                fields["price_date"] = dt.date.today().isoformat() + collection.OWN_PRICE
+        elif card.own_price:  # emptied: back to the looked-up price
+            fields["price"], fields["price_date"] = None, ""
         return fields
 
     def _on_closed(self, *_):
