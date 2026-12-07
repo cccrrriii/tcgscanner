@@ -378,11 +378,20 @@ def find_cards(
         card_h = np.median([np.linalg.norm(c[3] - c[0]) for c, _ in found])
         found.sort(key=lambda item: (round(item[1][1] / (card_h * 0.6)), item[1][0]))
 
-    for corners, _ in found:
+    cut_off = []
+    for number, (corners, _) in enumerate(found, start=1):
         tl, tr, br, bl = corners
         if np.linalg.norm(tr - tl) > np.linalg.norm(bl - tl):
             # Card lies sideways: rotate the corner order so the card ends up portrait.
             corners = np.array([bl, tl, tr, br], dtype=np.float32)
         corners = refine_corners(image, corners, aspect)
+        if (corners.min() < -1 or corners[:, 0].max() > w or corners[:, 1].max() > h):
+            cut_off.append(str(number))
         result.cards.append(DetectedCard(warp_card(image, corners, aspect), corners))
+    if cut_off:
+        cards = (f"Card {cut_off[0]} lies" if len(cut_off) == 1 else
+                 f"Cards {', '.join(cut_off[:-1])} and {cut_off[-1]} lie")
+        result.warnings.append(f"{cards} partly outside the scanned area: move "
+                               f"{'it' if len(cut_off) == 1 else 'them'} away from the "
+                               "edge of the glass.")
     return result

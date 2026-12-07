@@ -128,3 +128,13 @@ def test_cards_touching_in_a_column():
         h, w = card.image.shape[:2]
         assert w == pytest.approx(697, rel=0.04)
         assert h / w == pytest.approx(YGO.aspect, rel=0.02)
+
+
+def test_warns_about_a_card_past_the_edge_of_the_scan():
+    scan = fake_scan(LAYOUT)
+    assert not any("outside" in w for w in find_cards(scan, YGO.aspect).warnings)
+    # The third card (MP19, right edge at ~212 mm) loses 3 mm on the right.
+    cut = scan[:, :round(209 / 25.4 * 300)]
+    result = find_cards(cut, YGO.aspect)
+    assert len(result.cards) == len(LAYOUT)
+    assert any(w.startswith("Card 3 lies partly outside") for w in result.warnings)
