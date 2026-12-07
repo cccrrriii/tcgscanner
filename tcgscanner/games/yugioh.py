@@ -39,6 +39,10 @@ CODE_REGIONS = [
 CODE_TEXT_HEIGHT = 0.0135
 # Width of a set code such as "AMDE-DE022" in letter heights.
 CODE_WIDTH = 10
+# Lines narrower than this (in letter heights) cannot hold a set code.
+CODE_MIN_WIDTH = 6
+# How far past a line's end to read again, in letter heights (about one digit).
+CODE_TAIL = 0.6
 # Bottom left, below the text box: passcode, then "1st Edition" in the card's
 # language ("1. Auflage", "1ère Édition", "1a Edizione", "1a Edición"...).
 EDITION_REGION = (0.02, 0.940, 0.55, 0.990)
@@ -71,6 +75,10 @@ def parse_code(text: str) -> tuple[str, str, str] | None:
             continue
         if not any(c.isalpha() for c in prefix):
             continue
+        if len(prefix) == 5 and prefix[0].isdigit() and prefix[1].isalpha():
+            # Set prefixes have at most 4 characters: a digit in front is a
+            # bit of the frame (a Link arrow's edge reads as "4" or "7").
+            prefix = prefix[1:]
         number = number.translate(_DIGIT_FIX)
         if len(number) > 3:
             # OCR sometimes doubles a zero ("DEOO01"): card numbers have 3 digits.
@@ -153,6 +161,12 @@ class YuGiOh(CardGame):
                         # join its line: also read just the line's ends.
                         width = int(CODE_WIDTH * text_height)
                         windows += [(lx1 - width, lx1), (lx0, lx0 + width)]
+                    if lx1 - lx0 > CODE_MIN_WIDTH * text_height:
+                        # The last digit can touch a Link arrow next to the
+                        # code and drop out of the line with it: read a bit further.
+                        tail = int(CODE_TAIL * text_height)
+                        windows = [(wx0, wx1 + tail) if wx1 == lx1 else (wx0, wx1)
+                                   for wx0, wx1 in windows] + [(lx0, lx1)]
                     for wx0, wx1 in windows:
                         line = region[max(0, ly0 - pad):ly1 + pad, max(0, wx0 - pad):wx1 + pad]
                         self._vote_line(line, text, votes)
@@ -291,38 +305,6 @@ class YuGiOh(CardGame):
                 break
             offset += 500
         return [found[number] for number in sorted(found)]
-
-    def search(self, query: str, language: str, limit: int = 60) -> list:
-        from ..deck import DeckCard
-
-        found: dict[str, DeckCard] = {}
-        # YGOPRODeck has German, French, Italian and Portuguese names, but not
-        # yet for the newest cards: search those languages and English.
-        languages = ([language] if language in ("de", "fr", "it", "pt") else []) + ["en"]
-        for lang in languages:
-            params = {"fname": query, "num": str(limit), "offset": "0"}
-            if lang != "en":
-                params["language"] = lang
-            try:
-                data = http.get_json(f"{API}/cardinfo.php", params, max_age=SET_LIST_AGE)
-            except http.NotFound:
-                continue
-            for card in data.get("data", []):
-                key = str(card.get("id", ""))
-                if not key or key in found:
-                    continue
-                images = card.get("card_images") or [{}]
-                ban = (card.get("banlist_info") or {}).get("ban_tcg", "")
-                found[key] = DeckCard(
-                    id=key, name=card.get("name", ""), kind=card.get("frameType", ""),
-                    image=images[0].get("image_url_small", ""),
-                    english_name=card.get("name", "") if lang == "en" else "",
-                    limit={"Forbidden": 0, "Banned": 0, "Limited": 1,
-                           "Semi-Limited": 2}.get(ban))
-        needle = query.lower()
-        cards = sorted(found.values(), key=lambda c: (not c.name.lower().startswith(needle),
-                                                      c.name.lower()))
-        return cards[:limit]
 
     def foil(self, rarity: str, variant: str = "") -> list[Foil]:
         if rarity in FOILS:

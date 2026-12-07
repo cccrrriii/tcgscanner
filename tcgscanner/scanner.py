@@ -14,12 +14,15 @@ import importlib.util
 import json
 import logging
 import os
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -88,17 +91,118 @@ def list_scanners() -> list[Scanner]:
     return scanners
 
 
-def scan(scanner_name: str, dpi: int) -> np.ndarray:
-    """Scan the full glass in colour. Returns a BGR image."""
+PREVIEW_WIDTH = 900  # pixels across the live preview
+
+
+@dataclass
+class Progress:
+    """The scan so far: what the scanner has sent, made small for showing."""
+
+    preview: np.ndarray  # BGR, PREVIEW_WIDTH wide; the lines not scanned yet are black
+    done: float  # 0 … 1; 0 while the size of the scan is not known
+
+
+class _Preview:
+    """Builds a small picture from the lines in the helper's raw file."""
+
+    def __init__(self, path: Path, started: dict):
+        self.path = path
+        self.width = started["width"]
+        self.height = started["height"]  # -1 if the scanner does not know
+        self.channels = started["channels"]
+        self.size = started["depth"] // 8
+        self.bytes_per_line = started["bytes_per_line"]
+        self.step = max(1, -(-self.width // PREVIEW_WIDTH))
+        rows = -(-max(self.height, 1) // self.step)
+        self.image = np.zeros((rows, -(-self.width // self.step), 3), np.uint8)
+        self.lines = 0  # full-size lines taken in
+
+    def update(self, available: int) -> Progress:
+        lines = available // self.bytes_per_line
+        first = -(-self.lines // self.step) * self.step  # next line that is kept
+        if lines > first:
+            with open(self.path, "rb") as raw:
+                raw.seek(first * self.bytes_per_line)
+                data = raw.read((lines - first) * self.bytes_per_line)
+            count = len(data) // self.bytes_per_line
+            rows = np.frombuffer(data[:count * self.bytes_per_line], np.uint8)
+            rows = rows.reshape(count, self.bytes_per_line)[::self.step]
+            rows = rows[:, :self.width * self.channels * self.size]
+            if self.size == 2:
+                rows = rows.copy().view(np.uint16)
+            rows = to_bgr(rows.reshape(len(rows), self.width, self.channels))[:, ::self.step]
+            start = first // self.step
+            if start + len(rows) > len(self.image):  # height unknown: grow
+                grown = np.zeros((start + len(rows), *self.image.shape[1:]), np.uint8)
+                grown[:len(self.image)] = self.image
+                self.image = grown
+            self.image[start:start + len(rows)] = rows
+        self.lines = max(self.lines, lines)
+        done = min(1.0, self.lines / self.height) if self.height > 0 else 0.0
+        return Progress(self.image, done)
+
+
+def scan(scanner_name: str, dpi: int,
+         on_progress: Callable[[Progress], None] | None = None) -> np.ndarray:
+    """Scan the full glass in colour. Returns a BGR image. `on_progress` is
+    called (in this thread) as the lines come in, if the scanner allows it."""
     if not available():
         raise ScanError("SANE is not available.")
     with tempfile.TemporaryDirectory(prefix="tcgscanner-") as tmp:
         out = Path(tmp) / "scan.npy"
         logger.info("Scanning with %s at %d dpi", scanner_name, dpi)
-        _run_worker(["scan", scanner_name, str(dpi), str(out)], timeout=120 + dpi * 0.4)
+        _stream_worker(["scan", scanner_name, str(dpi), str(out)], 120 + dpi * 0.4,
+                       Path(f"{out}.raw"), on_progress)
         image = np.load(out)
         logger.info("Scan done: %d x %d px", image.shape[1], image.shape[0])
         return image
+
+
+def _stream_worker(args: list[str], timeout: float, raw: Path,
+                   on_progress: Callable[[Progress], None] | None) -> None:
+    """Run the helper like `_run_worker`, passing on its progress reports."""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [PACKAGE_PARENT, env.get("PYTHONPATH")]))
+    logger.debug("SANE helper: %s", " ".join(args))
+    start = time.monotonic()
+    with tempfile.TemporaryFile(mode="w+") as errors:
+        proc = subprocess.Popen([sys.executable, "-m", "tcgscanner.scanworker", *args],
+                                stdout=subprocess.PIPE, stderr=errors, text=True, env=env)
+        timer = threading.Timer(timeout, proc.kill)
+        timer.start()
+        preview = None
+        try:
+            for line in proc.stdout:
+                try:
+                    report = json.loads(line)
+                except ValueError:
+                    continue
+                if "started" in report:
+                    logger.info("Scanner sends %s", report["started"])
+                    preview = _Preview(raw, report["started"])
+                elif "bytes" in report and preview and on_progress:
+                    try:
+                        on_progress(preview.update(report["bytes"]))
+                    except (OSError, ValueError) as err:  # only the preview is lost
+                        logger.debug("No preview: %s", err)
+            proc.wait()
+        finally:
+            timer.cancel()
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        errors.seek(0)
+        stderr = errors.read().strip()
+    if stderr:
+        logger.debug("SANE helper stderr:\n%s", stderr[-4000:])
+    if proc.returncode in (-9, -signal.SIGKILL) and time.monotonic() - start >= timeout - 1:
+        logger.error("SANE helper timed out after %.0f s: %s", timeout, " ".join(args))
+        raise ScanError("The scanner did not respond. Unplug it, plug it back in and try again.")
+    if proc.returncode != 0:
+        message = stderr.splitlines()[-1:] or ["unknown error"]
+        logger.error("SANE helper failed (%s): %s", proc.returncode, message[0])
+        raise ScanError(_explain(message[0]))
+    logger.debug("SANE helper finished in %.1f s", time.monotonic() - start)
 
 
 def to_bgr(data: np.ndarray) -> np.ndarray:

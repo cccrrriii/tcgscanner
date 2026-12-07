@@ -21,6 +21,7 @@ YGO = GAMES["yugioh"]
         ("SDY - 006", ("SDY", "", "006")),
         ("RA01-DE042\n", ("RA01", "DE", "042")),
         ("LOB-DEOO01", ("LOB", "DE", "001")),
+        ("-7AMDE-DE052", ("AMDE", "DE", "052")),
         ("LOB-DE1001", None),
         ("1234-5678", None),
         ("ATK/2500 DEF/2100", None),
@@ -221,3 +222,14 @@ def test_set_list(monkeypatch):
         ("001", "Rettungs-ASS Impuls", "Super Rare"), ("002", "Purrely", "Common")]
     assert cards[0].code == "AMDE-DE001" and all(c.main for c in cards)
     assert YGO.number("AMDE-DE041") == "041"
+
+
+def test_read_code_whose_last_digit_touches_a_link_arrow():
+    """The "2" of AMDE-DE052 (Isolde) touches the Link arrow beside it and dropped
+    out of the line: it was read as AMDE-DE005."""
+    region = cv2.imread(str(Path(__file__).parent / "data" / "link-code-tail.png"))
+    card = np.full((2035, 1396, 3), 90, np.uint8)
+    h, w = card.shape[:2]
+    y0, x0 = int(0.69 * h), int(0.45 * w)
+    card[y0:y0 + region.shape[0], x0:x0 + region.shape[1]] = region
+    assert GAMES["yugioh"].read_codes(card)[0] == "AMDE-DE052"

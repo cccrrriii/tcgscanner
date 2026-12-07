@@ -32,6 +32,7 @@ class CardResult:
     message: str = ""
     game: CardGame | None = None
     first_edition: bool | None = None
+    index: int = 0  # the card's number on its scan, in reading order (0: not from a scan)
     _enhanced: dict = field(default_factory=dict, repr=False, compare=False)
 
     def enhanced(self, strength: float, rounded: bool = False) -> np.ndarray:
@@ -133,7 +134,7 @@ def round_corners(image: np.ndarray, radius: float, inset: float = 0.0) -> np.nd
 
 
 def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
-    result = CardResult(image=image, game=game)
+    result = CardResult(image=image, game=game, index=index)
     candidates: list[str] = []
     for candidate in (image, cv2.rotate(image, cv2.ROTATE_180)):
         candidates = game.read_codes(candidate)
@@ -179,9 +180,15 @@ def process(
     image: np.ndarray,
     game: CardGame,
     on_card: Callable[[int, int, CardResult], None] | None = None,
+    on_detect: Callable[[list[np.ndarray]], None] | None = None,
 ) -> ScanResult:
+    """Find the cards in `image` and identify them. `on_detect` gets the
+    corners of the cards found (in reading order) before they are read;
+    `on_card(index, total, result)` is called for each card read."""
     start = time.monotonic()
     detection = find_cards(image, game.aspect)
+    if on_detect:
+        on_detect([card.corners for card in detection.cards])
     logger.info("%s: %d card(s) found in %d x %d px image (%.1f s)%s", game.display_name,
                 len(detection.cards), image.shape[1], image.shape[0], time.monotonic() - start,
                 "; " + " ".join(detection.warnings) if detection.warnings else "")

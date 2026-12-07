@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import (APP_NAME, binder, collection, decks, enhance, ocr, pipeline, pngmeta, scanner,
+from . import (APP_NAME, binder, collection, enhance, ocr, pipeline, pngmeta, scanner, scanview,
                updates)
 from .games import GAMES, http
 from .games.base import FILENAME_PARTS
@@ -285,16 +285,28 @@ class Window(Adw.ApplicationWindow):
         page.add(self.cards_group)
 
         binder.install_css(self.get_display())
+        css = Gtk.CssProvider()
+        css.load_from_string(scanview.CSS)
+        Gtk.StyleContext.add_provider_for_display(self.get_display(), css,
+                                                  Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+        # The scanner glass beside the cards when there is room, above them when not.
+        self.scan_view = scanview.ScanView(TIPS)
+        self.scan_view.set_size_request(-1, 300)
+        self.scan_view.set_vexpand(False)  # a steady height above the list
+        self.scan_view.set_margin_start(12)
+        self.scan_view.set_margin_end(12)
+        self.scan_view.set_margin_top(12)
+        self.scan_view.connect("card-activated", lambda _view, row: self.show_card_row(row))
+        page.set_vexpand(True)
+        scan_page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        scan_page.append(self.scan_view)
+        scan_page.append(page)
         self.binder = binder.BinderView(self)
-        self.stack.add_titled_with_icon(page, "scan", "Scan", "scanner-symbolic")
+        self.stack.add_titled_with_icon(scan_page, "scan", "Scan", "scanner-symbolic")
         self.stack.add_titled_with_icon(self.binder, "cards", "Cards",
                                         "view-grid-symbolic")
-        self.decks = decks.DeckView(self)
-        self.stack.add_titled_with_icon(self.decks, "decks", "Decks",
-                                        "view-list-bullet-symbolic")
         self.stack.connect("notify::visible-child-name", self.on_tab_changed)
         self.binder.select_game(self.game)
-        self.decks.select_game(self.game)
         self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
@@ -306,18 +318,21 @@ class Window(Adw.ApplicationWindow):
         wide = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("min-width: 1150sp"))
         wide.add_setter(self.binder, "spread", True)
         self.add_breakpoint(wide)
+        # Scan page: the glass beside the list of cards
+        beside = Adw.BreakpointCondition.parse("min-width: 1000sp")
+        side = Adw.Breakpoint.new(beside)
+        side.add_setter(scan_page, "orientation", Gtk.Orientation.HORIZONTAL)
+        side.add_setter(self.scan_view, "height-request", -1)
+        side.add_setter(self.scan_view, "vexpand", True)
+        side.add_setter(self.scan_view, "margin-bottom", 12)
+        side.add_setter(page, "hexpand", False)
+        side.add_setter(page, "width-request", 600)
+        self.add_breakpoint(side)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 700sp"))
         narrow.add_setter(self.binder, "narrow", True)
-        narrow.add_setter(self.decks, "narrow", True)
-        narrow.add_setter(self.decks, "compact", True)
         narrow.add_setter(header, "show-title", False)
         narrow.add_setter(switcher_bar, "reveal", True)
         self.add_breakpoint(narrow)
-        # Decks: deck and search side by side, but no room for the deck list
-        compact = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(
-            "max-width: 1050sp and min-width: 701sp"))
-        compact.add_setter(self.decks, "compact", True)
-        self.add_breakpoint(compact)
 
         self._update_actions()
         if not ocr.available():
@@ -739,9 +754,8 @@ class Window(Adw.ApplicationWindow):
         self.settings.game = self.game.id
         self.settings.save()
         self._show_folder()
-        if hasattr(self, "decks"):
+        if hasattr(self, "binder"):
             self.binder.select_game(self.game)
-            self.decks.select_game(self.game)
 
     def on_show_cards(self, *_):
         self.stack.set_visible_child_name("cards")
@@ -751,8 +765,6 @@ class Window(Adw.ApplicationWindow):
         self.scan_buttons.set_visible(tab == "scan")
         if tab == "cards":
             self.binder.reload()
-        elif tab == "decks":
-            self.decks.reload()
 
     @property
     def enhance_strength(self) -> float:
@@ -827,8 +839,11 @@ class Window(Adw.ApplicationWindow):
         name, dpi = self.scanners[index].name, self.settings.dpi
         keep_raw, folder = self.settings.keep_raw, self.game_folder() / "raw"
 
+        def progress(state):
+            GLib.idle_add(self.scan_view.show_progress, state)
+
         def work():
-            image = scanner.scan(name, dpi)
+            image = scanner.scan(name, dpi, progress)
             GLib.idle_add(self.title.set_label, "Saving raw scan…")
             stem = time.strftime(f"scan-%Y%m%d-%H%M%S-{dpi}dpi")
             try:
@@ -842,6 +857,7 @@ class Window(Adw.ApplicationWindow):
             return [image]
 
         self.set_busy(True, "Scanning…")
+        self.scan_view.start_scan()
         self.run_in_thread(work, self._process_images)
 
     def on_open(self, *_):
@@ -878,6 +894,7 @@ class Window(Adw.ApplicationWindow):
     def _process_images(self, images, error):
         if error:
             self.set_busy(False)
+            self.scan_view.clear()
             self.toast(str(error))
             return
         game, strength = self.game, self.enhance_strength
@@ -896,12 +913,20 @@ class Window(Adw.ApplicationWindow):
                     result = pipeline.CardResult.from_png_info(*image)
                     if result:
                         logger.info("Opened saved card %s (%s)", result.code, result.info.name)
+                        GLib.idle_add(self.scan_view.show_image, result.image,
+                                      f"Saved card: {result.info.name}")
                         count += 1
                         progress(count, count, result)
                         continue
                     image = image[0]
                 GLib.idle_add(self.title.set_label, "Looking for cards…")
-                scan = pipeline.process(image, game, progress)
+                GLib.idle_add(self.scan_view.show_image, image)
+                size = (image.shape[1], image.shape[0])
+
+                def detected(outlines, size=size):
+                    GLib.idle_add(self.scan_view.show_cards, outlines, size)
+
+                scan = pipeline.process(image, game, progress, detected)
                 warnings += scan.warnings
                 count += len(scan.cards)
             return count, warnings
@@ -923,6 +948,9 @@ class Window(Adw.ApplicationWindow):
 
     def add_card(self, result: pipeline.CardResult):
         row = CardRow(self, result)
+        if result.index:
+            label = result.info.name if result.info else (result.message or "not read")
+            self.scan_view.card_done(result.index, label, result.info is not None, row)
         row.update_owned(self.owned.get(result.game.id, {}) if result.game else {})
         self.rows.append(row)
         self.cards_group.add(row)
@@ -936,6 +964,13 @@ class Window(Adw.ApplicationWindow):
     def on_clear(self, *_):
         for row in list(self.rows):
             self.remove_card(row)
+        self.scan_view.clear()
+
+    def show_card_row(self, row: "CardRow"):
+        """A card clicked on the scan: its row in the list, and the card larger."""
+        if row in self.rows:
+            row.grab_focus()
+            self.show_preview(row)
 
     # --- saving -------------------------------------------------------
 
