@@ -13,6 +13,8 @@ python.install_sources(
   'pngmeta.py',
   'preview.py',
   'scanner.py',
+  'sanestream.py',
+  'scanview.py',
   'scanworker.py',
   'selftest.py',
   'settings.py',

@@ -17,6 +17,11 @@ selling.
 - Searches the card edges at full resolution and straightens every card to an exact
   card rectangle.
 - Resolution: 300, 600 or 1200 dpi.
+- **Watch the scan**: the scan appears line by line while the scanner head moves.
+  Then every card found is outlined where it is cut out and numbered; the outline
+  turns green once the card is recognised, or orange with a "!" if it needs a look.
+  Click a card on the scan to open it. In a wide window the scan sits beside the
+  list of cards.
 
 **Card recognition**
 - Reads the number printed on the card with Tesseract OCR (Yu-Gi-Oh!: the set number,
@@ -266,7 +271,7 @@ are collected in the [roadmap](ROADMAP.md).
 
 | Step | Module |
 | --- | --- |
-| Scan via SANE (in a short-lived helper process per scan) | `tcgscanner/scanner.py`, `scanworker.py` |
+| Scan via SANE (in a short-lived helper process per scan), passing on the lines as they come | `tcgscanner/scanner.py`, `scanworker.py`, `sanestream.py` |
 | Find cards, refine their edges, straighten them (OpenCV) | `tcgscanner/detect.py` |
 | OCR (Tesseract) | `tcgscanner/ocr.py` |
 | Read the set number, look up the card, build the file name | `tcgscanner/games/` |
@@ -274,6 +279,7 @@ are collected in the [roadmap](ROADMAP.md).
 | Collection workbooks (openpyxl) | `tcgscanner/collection.py` |
 | Glue between the steps | `tcgscanner/pipeline.py` |
 | User interface (GTK 4, libadwaita) | `tcgscanner/window.py`, `preview.py` |
+| The scan with the cards found on it | `tcgscanner/scanview.py` |
 | Cards tab (binder) | `tcgscanner/binder.py` |
 
 Card data for Yu-Gi-Oh! comes from [Yugipedia](https://yugipedia.com), which lists every
