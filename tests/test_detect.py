@@ -76,6 +76,7 @@ def test_empty_scan():
 @pytest.mark.skipif(not ocr.available(), reason="tesseract not installed")
 def test_reads_set_codes_in_any_orientation(monkeypatch):
     monkeypatch.setattr(YGO, "lookup", lambda code: None)
+    monkeypatch.setattr(YGO, "identify_by_name", lambda card, hints: None)
     scan = fake_scan(LAYOUT)
     cards = find_cards(scan, YGO.aspect).cards
     codes = [identify(YGO, card.image, i).code for i, card in enumerate(cards)]

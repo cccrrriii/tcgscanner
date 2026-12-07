@@ -233,3 +233,77 @@ def test_read_code_whose_last_digit_touches_a_link_arrow():
     y0, x0 = int(0.69 * h), int(0.45 * w)
     card[y0:y0 + region.shape[0], x0:x0 + region.shape[1]] = region
     assert GAMES["yugioh"].read_codes(card)[0] == "AMDE-DE052"
+
+
+# --- recognising a card by its name ------------------------------------------
+
+def _by_name(monkeypatch, read: str, lookup=None):
+    monkeypatch.setattr(YGO, "read_name", lambda card: read)
+    looked_up = []
+
+    def fake_lookup(code):
+        looked_up.append(code)
+        return lookup(code) if lookup else None
+    monkeypatch.setattr(YGO, "lookup", fake_lookup)
+    return looked_up
+
+
+def test_name_picks_the_card_of_the_set_read(monkeypatch):
+    """The code was misread (AMDE-DE005), the name badly: the set's card list
+    still has one card clearly closest to it."""
+    from tcgscanner.games.base import SetCard
+
+    looked_up = _by_name(monkeypatch, "ISOLDE HELDIN TWEIER EDLER RITTERGESCHICHTEN",
+                         lambda code: CardInfo(name="Isolde", code=code))
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [
+        SetCard("005", "AMDE-DE005", "Rettungs-ASS Feuerangreifer"),
+        SetCard("052", "AMDE-DE052", "Isolde, Heldin zweier Edler Rittergeschichten"),
+    ] if code.startswith("AMDE-DE") and language == "de" else [])
+    info = YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["AMDE-DE005"])
+    assert info.code == "AMDE-DE052" and looked_up == ["AMDE-DE052"]
+
+
+def test_name_found_on_yugipedia(monkeypatch):
+    """YGOPRODeck lacks many German names: Yugipedia has them. The printing
+    is the one in the set the other cards on the scan are from."""
+    _by_name(monkeypatch, "SCHONE PURRELY-ERINNERUNG")
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [])
+    monkeypatch.setattr(YGO, "_wiki_ask", lambda query, max_age=None: {
+        "Purrely Pretty Memory": {"printouts": {"German name": ["Schöne Purrely-Erinnerung"]}},
+        "Purrely Pretty Memory (Master Duel)": {
+            "printouts": {"German name": ["Schöne Purrely-Erinnerung"]}},
+    } if "Purrely" in query else {})
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardinfo.php", (("name", "Purrely Pretty Memory"),)): {"data": [{"card_sets": [
+            {"set_code": "MP24-EN100", "set_name": "Tin", "set_rarity": "Prismatic Secret Rare"},
+            {"set_code": "AMDE-EN022", "set_name": "Amazing Defenders",
+             "set_rarity": "Ultra Rare"},
+        ]}]},
+    }))
+    info = YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["AMDE-DE028"])
+    assert info.code == "AMDE-DE022"
+    assert info.name == "Schöne Purrely-Erinnerung"
+    assert info.english_name == "Purrely Pretty Memory"
+    assert info.set_name == "Amazing Defenders" and info.rarity == "Ultra Rare"
+
+
+def test_name_alike_is_not_taken(monkeypatch):
+    _by_name(monkeypatch, "Test Dragon")
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [])
+    monkeypatch.setattr(YGO, "_wiki_ask", lambda query, max_age=None: {})
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardinfo.php", (("fname", "Dragon"),)): {"data": [{"name": "Tête de Dragon Y"}]},
+        ("cardinfo.php", (("name", "Tête de Dragon Y"),)): {"data": [{"card_sets": [
+            {"set_code": "KC01-EN028", "set_name": "Kaiba", "set_rarity": "Common"}]}]},
+    }))
+    assert YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["LOB-DE001"]) is None
+
+
+def test_read_name_of_a_real_card():
+    """Silver foil letters on a scan: found by their difference from the frame."""
+    strip = cv2.imread(str(Path(__file__).parent / "data" / "name-strip.png"))
+    card = np.full((2035, 1396, 3), 128, np.uint8)
+    from tcgscanner.games.yugioh import NAME_BOX
+    y0, x0 = int(NAME_BOX[1] * 2035), int(NAME_BOX[0] * 1396)
+    card[y0:y0 + strip.shape[0], x0:x0 + strip.shape[1]] = strip
+    assert YGO.read_name(card).upper().startswith("ISOLDE")

@@ -9,11 +9,9 @@ between languages. Card data comes from TCGdex (https://tcgdex.dev).
 
 from __future__ import annotations
 
-import difflib
 import locale
 import logging
 import re
-import unicodedata
 import urllib.parse
 from collections import Counter
 
@@ -22,7 +20,8 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import PRICE_AGE, CardGame, CardInfo, Foil, Price, SetCard
+from .base import (PRICE_AGE, CardGame, CardInfo, Foil, Price, SetCard, name_similarity,
+                   normalize_name)
 
 API = "https://api.tcgdex.net/v2"
 logger = logging.getLogger(__name__)
@@ -98,18 +97,6 @@ def parse_code(code: str) -> tuple[str, str, str] | None:
 
 def format_code(abbreviation: str, number: str, total: str) -> str:
     return f"{abbreviation} {number}/{total}" if abbreviation else f"{number}/{total}"
-
-
-def _normalize(name: str) -> str:
-    text = unicodedata.normalize("NFKD", name.lower())
-    return "".join(c for c in text if c.isalnum())
-
-
-def name_similarity(read: str, name: str) -> float:
-    a, b = _normalize(read), _normalize(name)
-    if not a or not b:
-        return 0.0
-    return difflib.SequenceMatcher(None, a, b).ratio()
 
 
 def _same_number(local_id: str, number: str) -> bool:
@@ -219,7 +206,7 @@ class Pokemon(CardGame):
                 line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
                 read = ocr.read_text(line, psm=7, text="any", target_height=100)
                 read = re.sub(r"[^\w\s'.:-]", "", read).strip()
-                if len(_normalize(read)) > len(_normalize(best)):
+                if len(normalize_name(read)) > len(normalize_name(best)):
                     best = read
         return best
 

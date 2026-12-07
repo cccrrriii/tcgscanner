@@ -6,7 +6,9 @@ Each supported game (Yu-Gi-Oh!, later Magic, Pokémon, ...) is a subclass of
 
 from __future__ import annotations
 
+import difflib
 import re
+import unicodedata
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
@@ -116,6 +118,13 @@ class CardGame(ABC):
     def lookup(self, code: str) -> CardInfo | None:
         """Find the card in an online database. None if unknown."""
 
+    def identify_by_name(self, card: np.ndarray, hints: list[str]) -> CardInfo | None:
+        """Fallback when the code could not be read or was not found: recognise
+        the upright card by the name printed on it. `hints` are the codes read,
+        possibly wrong, which can still tell the set or language. None if the
+        game cannot do this or the name was not found."""
+        return None
+
     def read_first_edition(self, card: np.ndarray) -> bool | None:
         """Whether the upright card is marked as 1st edition; None if the game
         has no such mark or it could not be read."""
@@ -155,6 +164,19 @@ class CardGame(ABC):
         values = {"code": info.code, "name": info.name, "rarity": info.rarity}
         text = "_".join(values[part] for part in parts if values.get(part))
         return sanitize_filename(text or info.code)
+
+
+def normalize_name(name: str) -> str:
+    """Lower case letters and digits only, accents dropped: as OCR reads a name."""
+    text = unicodedata.normalize("NFKD", name.lower())
+    return "".join(c for c in text if c.isalnum())
+
+
+def name_similarity(read: str, name: str) -> float:
+    a, b = normalize_name(read), normalize_name(name)
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
 
 
 _UNSAFE = re.compile(r"[^\w\-.]+", re.UNICODE)
