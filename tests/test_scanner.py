@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from tcgscanner import scanner
@@ -84,3 +85,20 @@ def test_scan_shows_the_lines_as_they_come(monkeypatch, tmp_path):
     filled = int(done * 590) - 1
     assert (preview[:filled] == image[:filled]).all()
     assert not preview[filled + 2:].any()
+
+
+def test_preview_waits_for_lines_not_in_the_file_yet(tmp_path):
+    """The helper reports bytes it has handed on; if the file lags behind, the
+    lines missing in it must be read later, not stay black."""
+    width, height = 40, 60
+    image = np.random.default_rng(0).integers(1, 255, (height, width, 3), np.uint8)
+    raw = tmp_path / "scan.npy.raw"
+    data = image.tobytes()  # RGB lines as SANE sends them
+    raw.write_bytes(data[:len(data) // 3])
+    preview = scanner._Preview(raw, {"width": width, "height": height, "channels": 3,
+                                     "depth": 8, "bytes_per_line": width * 3})
+    preview.update(len(data) // 2)  # more than the file holds
+    raw.write_bytes(data)
+    result = preview.update(len(data))
+    assert result.done == 1.0
+    assert (result.preview == image[..., ::-1]).all()

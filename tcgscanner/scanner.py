@@ -137,6 +137,8 @@ class _Preview:
                 grown[:len(self.image)] = self.image
                 self.image = grown
             self.image[start:start + len(rows)] = rows
+            # Only what was in the file: lines not written yet are read next time.
+            lines = min(lines, first + count)
         self.lines = max(self.lines, lines)
         done = min(1.0, self.lines / self.height) if self.height > 0 else 0.0
         return Progress(self.image, done)
