@@ -12,7 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
-from . import (APP_NAME, binder, collection, decks, enhance, ocr, pipeline, pngmeta, scanner,
+from . import (APP_NAME, binder, collection, enhance, ocr, pipeline, pngmeta, scanner,
                updates)
 from .games import GAMES, http
 from .games.base import FILENAME_PARTS
@@ -289,12 +289,8 @@ class Window(Adw.ApplicationWindow):
         self.stack.add_titled_with_icon(page, "scan", "Scan", "scanner-symbolic")
         self.stack.add_titled_with_icon(self.binder, "cards", "Cards",
                                         "view-grid-symbolic")
-        self.decks = decks.DeckView(self)
-        self.stack.add_titled_with_icon(self.decks, "decks", "Decks",
-                                        "view-list-bullet-symbolic")
         self.stack.connect("notify::visible-child-name", self.on_tab_changed)
         self.binder.select_game(self.game)
-        self.decks.select_game(self.game)
         self.toasts = Adw.ToastOverlay(child=self.stack)
         view = Adw.ToolbarView(content=self.toasts)
         view.add_top_bar(header)
@@ -308,16 +304,9 @@ class Window(Adw.ApplicationWindow):
         self.add_breakpoint(wide)
         narrow = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 700sp"))
         narrow.add_setter(self.binder, "narrow", True)
-        narrow.add_setter(self.decks, "narrow", True)
-        narrow.add_setter(self.decks, "compact", True)
         narrow.add_setter(header, "show-title", False)
         narrow.add_setter(switcher_bar, "reveal", True)
         self.add_breakpoint(narrow)
-        # Decks: deck and search side by side, but no room for the deck list
-        compact = Adw.Breakpoint.new(Adw.BreakpointCondition.parse(
-            "max-width: 1050sp and min-width: 701sp"))
-        compact.add_setter(self.decks, "compact", True)
-        self.add_breakpoint(compact)
 
         self._update_actions()
         if not ocr.available():
@@ -739,9 +728,8 @@ class Window(Adw.ApplicationWindow):
         self.settings.game = self.game.id
         self.settings.save()
         self._show_folder()
-        if hasattr(self, "decks"):
+        if hasattr(self, "binder"):
             self.binder.select_game(self.game)
-            self.decks.select_game(self.game)
 
     def on_show_cards(self, *_):
         self.stack.set_visible_child_name("cards")
@@ -751,8 +739,6 @@ class Window(Adw.ApplicationWindow):
         self.scan_buttons.set_visible(tab == "scan")
         if tab == "cards":
             self.binder.reload()
-        elif tab == "decks":
-            self.decks.reload()
 
     @property
     def enhance_strength(self) -> float:

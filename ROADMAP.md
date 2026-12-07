@@ -5,21 +5,23 @@ change. Suggestions are welcome as issues.
 
 ## In the app
 
-- **Deck builder, next steps**: card details in a dialog, filters (type, attribute,
-  set), sorting, import of `.ydk` files and deck lists, and one deck as a trade list.
+- **Deck builder** (parked): a Decks tab was built and taken out again to focus on
+  scanning and the Cards tab first. Its code (search over all cards, owned cards in
+  colour, deck rules, `.ydk` export) is in the git history, in `tcgscanner/deck.py`
+  and `tcgscanner/decks.py` before December 2026.
 - **More card games**: One Piece, Magic, Lorcana, … (see the README on how to help).
 
 Done: card details inside the saved PNGs, trade lists to export and compare, offline
-mode, the Decks tab (search, rules, export).
+mode.
 
 ## A website (later, maybe)
 
 The idea: your Cards tab online, read-only. On the go you see which cards of which set
-you have, which decks you built and what you offer for trade.
+you have, and what you offer for trade.
 
 - **Accounts and profiles**: name, avatar, the games you collect, set progress
   ("Obsidian Flammen 142 / 197 ★").
-- **Sync from the app**, as an extra switch: collection, decks and trade list go up;
+- **Sync from the app**, as an extra switch: collection and trade list go up;
   offline mode stays as it is. Card scans stay on your computer unless you choose
   otherwise.
 - **Friends**: see your friends' trade lists and what they have that you need, with

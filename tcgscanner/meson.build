@@ -4,8 +4,6 @@ python.install_sources(
   'detect.py',
   'binder.py',
   'collection.py',
-  'deck.py',
-  'decks.py',
   'enhance.py',
   'foil.py',
   'log.py',
