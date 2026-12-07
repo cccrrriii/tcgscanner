@@ -625,6 +625,54 @@ class LiftedCard(Gtk.Widget):
 
         snapshot.save()
         snapshot.translate(_point(cx, cy))
+        if not self._draw_flat(snapshot, card_rect, radius, pocket, t):
+            self._draw_card(snapshot, card_rect, radius, pocket, t)
+
+        # Details below the card.
+        if t > 0.6:
+            alpha = (t - 0.6) / 0.4
+            box_w = max(info_size.width + 24, min(w, 260))
+            box = _rect(-box_w / 2, h / 2 + 8, box_w, info_size.height + 12)
+            snapshot.push_opacity(alpha)
+            snapshot.push_rounded_clip(_rounded(box, 8))
+            snapshot.append_color(_rgba("rgba(20,21,26,0.92)"), box)
+            snapshot.pop()
+            snapshot.translate(_point(-info_size.width / 2, h / 2 + 14))
+            snapshot.append_layout(info, _rgba("white"))
+            snapshot.pop()
+        snapshot.restore()
+
+    def _draw_flat(self, snapshot, card_rect, radius, pocket, t) -> bool:
+        """Draw the tilted card into a picture of its own, then add that
+        picture: GTK's GPU renderers can leave bright seams in tilted (3D)
+        drawing where it crosses the edges of the binder pages below.
+        Returns False if there is no renderer to draw with."""
+        native = self.get_native()
+        renderer = native.get_renderer() if native else None
+        surface = native.get_surface() if native else None
+        if not renderer or not surface:
+            return False
+        scale = surface.get_scale() if hasattr(surface, "get_scale") else self.get_scale_factor()
+        inner = Gtk.Snapshot()
+        inner.scale(scale, scale)
+        self._draw_card(inner, card_rect, radius, pocket, t)
+        node = inner.to_node()
+        if node is None:
+            return True  # nothing to draw
+        bounds = node.get_bounds()
+        x0, y0 = math.floor(bounds.get_x()), math.floor(bounds.get_y())
+        x1 = math.ceil(bounds.get_x() + bounds.get_width())
+        y1 = math.ceil(bounds.get_y() + bounds.get_height())
+        if x1 <= x0 or y1 <= y0:
+            return True
+        texture = renderer.render_texture(node, _rect(x0, y0, x1 - x0, y1 - y0))
+        snapshot.append_texture(texture, _rect(x0 / scale, y0 / scale,
+                                               (x1 - x0) / scale, (y1 - y0) / scale))
+        return True
+
+    def _draw_card(self, snapshot, card_rect, radius, pocket, t):
+        """The card with its shadow, tilted, centred on (0, 0)."""
+        w, h = card_rect.get_width(), card_rect.get_height()
         shadow = _rounded(card_rect, radius)
         snapshot.append_outset_shadow(shadow, _rgba(f"rgba(0,0,0,{0.55 * t:.3f})"),
                                       0, 10 * t, 2 * t, 28 * t)
@@ -660,20 +708,6 @@ class LiftedCard(Gtk.Widget):
         if absent:
             _pop_missing(snapshot)
         snapshot.pop()
-        snapshot.restore()
-
-        # Details below the card.
-        if t > 0.6:
-            alpha = (t - 0.6) / 0.4
-            box_w = max(info_size.width + 24, min(w, 260))
-            box = _rect(-box_w / 2, h / 2 + 8, box_w, info_size.height + 12)
-            snapshot.push_opacity(alpha)
-            snapshot.push_rounded_clip(_rounded(box, 8))
-            snapshot.append_color(_rgba("rgba(20,21,26,0.92)"), box)
-            snapshot.pop()
-            snapshot.translate(_point(-info_size.width / 2, h / 2 + 14))
-            snapshot.append_layout(info, _rgba("white"))
-            snapshot.pop()
         snapshot.restore()
 
     def _draw_foil(self, snapshot, rect: Graphene.Rect, tx: float, ty: float, t: float):
