@@ -54,11 +54,14 @@ def read_image(path: str | Path) -> np.ndarray | None:
 
 def check(game: CardGame, cards: list[collection.Card],
           progress: Callable[[int, int], None] | None = None,
-          cancelled: Callable[[], bool] | None = None) -> tuple[list[Change], int]:
+          cancelled: Callable[[], bool] | None = None,
+          collection_cards: list[collection.Card] | None = None) -> tuple[list[Change], int]:
     """Read the saved images of `cards` again. Returns the cards now
     recognised as other cards, and how many could not be checked (no image,
-    nothing recognised). Raises OSError (http.Offline in offline mode)
-    when the card database cannot be asked."""
+    nothing recognised). The codes of `collection_cards` (default: `cards`)
+    tell which sets a card recognised by its name is likely from. Raises
+    OSError (http.Offline in offline mode) when the card database cannot be
+    asked."""
     changes, unchecked = [], 0
     for number, card in enumerate(cards, start=1):
         if cancelled and cancelled():
@@ -77,7 +80,7 @@ def check(game: CardGame, cards: list[collection.Card],
         if not result.info:
             # The other cards of the collection tell which sets it holds; not
             # this card's own code, which may be the wrong one.
-            hints = list(dict.fromkeys(other.code for other in cards
+            hints = list(dict.fromkeys(other.code for other in collection_cards or cards
                                        if other is not card and other.code))
             pipeline.identify_by_name(result, hints)
         if not result.info:

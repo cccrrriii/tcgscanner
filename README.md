@@ -93,14 +93,16 @@ check) is in the app menu (☰)
 
 - Your collection as a binder: 3 × 3 pockets per page, two pages side by side when the
   window is wide enough. Pick the game, a set or search by name or number in the sidebar;
-  sort by number, price or name.
+  sort by number, price or name. **Added Today** shows the cards you scanned today.
 - Hover a card (or move to it with the keyboard) and it comes out of its pocket, bigger,
   with name, set number, rarity and price. Where the real card is foil (the name of a
   Rare, the picture of a Super Rare, a reverse holo's frame…), it shines and glitters as
   it tilts. Foil names shine in gold (Ultra Rare) or silver (Rare, Secret Rare).
 - Click a card for everything about it: change quantity, condition, variant, storage,
   for trade, notes and your own price (saved into the workbook), open it on Cardmarket, show the image
-  file or remove the card from the collection.
+  file or remove the card from the collection. **Recognise Again** reads this one card's
+  image again (see below). Click the picture to look at the card closely: zoom with the
+  mouse wheel, a pinch, `+`/`-` or the buttons, drag to move, double-click for full size.
 - **Show Missing**: in a set, every card has its own pocket by its number, as in a
   binder sorted by set number; the cards you don't have are shown in grey (Pokémon with
   the official picture, Yu-Gi-Oh! with name and number). The sidebar shows how many cards

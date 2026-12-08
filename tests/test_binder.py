@@ -96,3 +96,10 @@ def test_parse_money():
     assert binder.parse_money("12.50 €") == 12.5
     assert binder.parse_money("1.234,5") == 1234.5
     assert binder.parse_money("abc") is None and binder.parse_money("-3") is None
+
+
+def test_added_on():
+    import datetime as dt
+
+    cards = [Card("A-1", added="2026-12-08"), Card("A-2", added="2026-12-07"), Card("A-3")]
+    assert [c.code for c in binder.added_on(cards, dt.date(2026, 12, 8))] == ["A-1"]

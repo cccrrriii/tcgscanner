@@ -161,3 +161,20 @@ def test_yugioh_picture_url(monkeypatch):
         {"card_images": [{"image_url_small": "https://images.example/1_small.jpg"}]}]})
     assert game.picture_url(CARDS["RATE-DESE1"]) == "https://images.example/1_small.jpg"
     assert game.picture_url(CARDS["AMDE-DE018"]) == ""  # no English name
+
+
+def test_name_hints_come_from_the_whole_collection(tmp_path, monkeypatch, game):
+    wrong, _ = saved(tmp_path, game, "OP20-DE019", "x")
+    fake_reading(monkeypatch, game, {})
+    seen = []
+
+    def by_name(image, hints):
+        seen.append(hints)
+        return CARDS["RATE-DESE1"]
+
+    monkeypatch.setattr(game, "identify_by_name", by_name)
+    card = collection_card("OP20-DE019", wrong)
+    others = [card, collection_card("RATE-DESE1", ""), collection_card("AMDE-DE018", "")]
+    changes, _ = recheck.check(game, [card], collection_cards=others)
+    assert seen[0] == ["RATE-DESE1", "AMDE-DE018"]  # not the card's own, maybe wrong code
+    assert changes[0].name_only and changes[0].new.code == "RATE-DESE1"
