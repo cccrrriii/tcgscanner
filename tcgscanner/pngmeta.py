@@ -82,6 +82,23 @@ def add_card_info(png: bytes, info: dict) -> bytes:
     raise ValueError("PNG without header")
 
 
+def replace_card_info(data: bytes, info: dict) -> bytes:
+    """The PNG (or JPEG) with its card information (if any) replaced by `info`."""
+    if data.startswith(_JPEG):
+        prefix = KEYWORD.encode() + b"\0"
+        for marker, segment, start, end in _segments(data):
+            if marker == 0xFE and segment.startswith(prefix):
+                data = data[:start] + data[end:]
+                break
+        return _add_jpeg(data, info)
+    ours = tuple(keyword.encode("latin-1") + b"\0" for keyword in ("Title", "Software", KEYWORD))
+    kept = [data[:len(_SIGNATURE)]]
+    for kind, chunk, start, end in _chunks(data):
+        if not (kind == b"iTXt" and chunk.startswith(ours)):
+            kept.append(data[start:end])
+    return add_card_info(b"".join(kept), info)
+
+
 def card_info(png: bytes) -> dict | None:
     """The card information written by `add_card_info`, or None."""
     if png.startswith(_JPEG):

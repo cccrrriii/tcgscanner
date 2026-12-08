@@ -270,21 +270,101 @@ def remove(path: Path, card: Card) -> list[Card]:
     workbook, sheet, columns = _open(path, None)
     row = _find_row(sheet, columns, card)
     if row:
-        last = sheet.max_row
-        for target in range(row, last):
-            for index in range(1, sheet.max_column + 1):
-                _copy_cell(sheet.cell(target + 1, index), sheet.cell(target, index))
-        for index in range(1, sheet.max_column + 1):
-            _clear_cell(sheet.cell(last, index))
-        quantity, price = _letter(columns["quantity"]), _letter(columns["price"])
-        for target in range(row, last):  # the formulas still name their old row
-            cell = sheet.cell(target, columns["value"])
-            if isinstance(cell.value, str) and cell.value.startswith("="):
-                cell.value = (f'=IF(AND(ISNUMBER({quantity}{target}),ISNUMBER({price}{target})),'
-                              f'{quantity}{target}*{price}{target},"")')
+        _delete_row(sheet, columns, row)
     _finish(workbook, sheet, columns)
     _save(workbook, path)
     return load(path)
+
+
+# What `reassign` changes: the card's identity, not the user's columns.
+IDENTITY = ["code", "name", "english", "set", "rarity", "language", "market", "image", "card_id"]
+
+
+def reassign(path: Path, changes: list[tuple[Card, Card]]) -> list[Card]:
+    """Correct cards recognised as the wrong card: `changes` pairs a card
+    loaded with `load` with the card it really is (the IDENTITY fields are
+    taken from it, and its price unless the user entered their own). The
+    quantity and the user's columns stay. If the
+    collection already holds the new card, the rows are merged: quantities
+    add up, the user's cells fill gaps. Returns the collection after the
+    change; raises Busy like `add`."""
+    if lock_file(path):
+        raise Busy(f"{path.name} is open in another program")
+    workbook, sheet, columns = _open(path, None)
+    # Find every row first: a change can give a row the key another one had.
+    rows = [(_find_row(sheet, columns, old), old, new) for old, new in changes]
+    changed = set()
+    for row, old, new in rows:
+        if not row:
+            logger.warning("Card %s is no longer in %s", old.code, path.name)
+            continue
+        for key in ("code", "name", "english", "set", "rarity", "language", "card_id"):
+            sheet.cell(row, columns[key]).value = getattr(new, key) or None
+        for key, text in (("market", "Open"), ("image", Path(new.image).name)):
+            cell = sheet.cell(row, columns[key])
+            if getattr(new, key):
+                url = Path(new.image).as_uri() if key == "image" else new.market
+                _link(cell, url, text)
+            else:
+                _clear_cell(cell)
+        if not _own_price(sheet, columns, row) and new.key != old.key:
+            # The old card's price is not this one's.
+            _write_price(sheet, columns, row,
+                         Card(new.code, price=new.price, price_date=new.price_date))
+        changed.add(row)
+    # Rows that now hold the same card become one.
+    first: dict[tuple, int] = {}
+    duplicates = []
+    for row in range(2, sheet.max_row + 1):
+        values = {key: sheet.cell(row, index).value for key, index in columns.items()}
+        if not values.get("code"):
+            continue
+        key = _card_from_values(values, row).key
+        if key in first and (row in changed or first[key] in changed):
+            duplicates.append((first[key], row))
+        else:
+            first.setdefault(key, row)
+    for target, row in duplicates:
+        _join_rows(sheet, columns, target, row)
+    for _target, row in sorted(duplicates, key=lambda pair: -pair[1]):
+        _delete_row(sheet, columns, row)
+    _finish(workbook, sheet, columns)
+    _save(workbook, path)
+    return load(path)
+
+
+def _join_rows(sheet, columns, target: int, row: int) -> None:
+    """Add `row`'s quantity to `target`; its cells fill `target`'s empty ones."""
+    def number(r):
+        try:
+            return int(float(sheet.cell(r, columns["quantity"]).value))
+        except (TypeError, ValueError):
+            return 0
+
+    sheet.cell(target, columns["quantity"]).value = number(target) + number(row)
+    for key in ["name", "english", "set", "market", "image", "card_id", "price"] + EDITABLE[1:]:
+        if key in columns and sheet.cell(target, columns[key]).value in (None, ""):
+            source = sheet.cell(row, columns[key])
+            if source.value not in (None, ""):
+                _copy_cell(source, sheet.cell(target, columns[key]))
+                if key == "price":
+                    _copy_cell(sheet.cell(row, columns["price_date"]),
+                               sheet.cell(target, columns["price_date"]))
+
+
+def _delete_row(sheet, columns, row: int) -> None:
+    last = sheet.max_row
+    for target in range(row, last):
+        for index in range(1, sheet.max_column + 1):
+            _copy_cell(sheet.cell(target + 1, index), sheet.cell(target, index))
+    for index in range(1, sheet.max_column + 1):
+        _clear_cell(sheet.cell(last, index))
+    quantity, price = _letter(columns["quantity"]), _letter(columns["price"])
+    for target in range(row, last):  # the formulas still name their old row
+        cell = sheet.cell(target, columns["value"])
+        if isinstance(cell.value, str) and cell.value.startswith("="):
+            cell.value = (f'=IF(AND(ISNUMBER({quantity}{target}),ISNUMBER({price}{target})),'
+                          f'{quantity}{target}*{price}{target},"")')
 
 
 def _find_row(sheet, columns, card: Card) -> int:

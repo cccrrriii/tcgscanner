@@ -122,6 +122,16 @@ check) is in the app menu (☰)
     number, so a German card does not match an English one.
   - Nothing is uploaded: you share the file yourself. The format is described in
     [`tcgscanner/trade.py`](tcgscanner/trade.py).
+- **Recognise Cards Again…** (in the ⋮ menu) reads the saved images of the cards shown
+  with the current recognition, for cards saved before it improved. It lists the cards
+  it now sees as other cards (e.g. `OP20-DE019 → RATE-DESE1`); the ones you tick are
+  corrected:
+  - the workbook row gets the right card and today's price;
+  - quantity, notes and your other fields stay;
+  - the image is renamed and the card information in it rewritten.
+
+  If the collection already holds the right card, the two rows become one. Cards
+  recognised only by their name are listed unticked: check the set first.
 
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
