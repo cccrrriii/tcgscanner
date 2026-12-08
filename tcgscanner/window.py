@@ -12,6 +12,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 import logging
 import time
 
+from .detect import find_cards
 from . import (APP_NAME, binder, collection, enhance, ocr, pipeline, pngmeta, scanner, scanview,
                sellview, updates)
 from .games import GAMES, http
@@ -53,6 +54,8 @@ class CardRow(Adw.PreferencesRow):
         self.saved_path: Path | None = None
         self.collected = False  # added to the collection: saving again won't add it twice
         self.strength = window.enhance_strength
+        self.back: pipeline.CardResult | None = None  # the scan of the card's back
+        self.back_path: Path | None = None
 
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
@@ -62,6 +65,12 @@ class CardRow(Adw.PreferencesRow):
         preview.set_cursor(Gdk.Cursor.new_from_name("zoom-in"))
         preview.connect("clicked", lambda *_: window.show_preview(self))
         box.append(preview)
+        # The back, once scanned (see Window.on_scan_backs).
+        self.back_picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN,
+                                        visible=False, tooltip_text="Back",
+                                        valign=Gtk.Align.CENTER)
+        self.back_picture.set_size_request(int(THUMB_HEIGHT / 1.46), THUMB_HEIGHT)
+        box.append(self.back_picture)
 
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
                        valign=Gtk.Align.CENTER)
@@ -138,7 +147,8 @@ class CardRow(Adw.PreferencesRow):
         self.strength = strength
         self.set_saved(None)
         # Enhancing a 600 dpi card takes a moment: do it off the UI thread.
-        self.window.run_in_thread(lambda: self.image, lambda *_: self.update_picture())
+        self.window.run_in_thread(lambda: (self.image, self.back_image),
+                                  lambda *_: self.update_picture())
 
     def _add_rarity_menu(self, info: Gtk.Box, result: pipeline.CardResult):
         known = result.info.rarities or ([result.info.rarity] if result.info.rarity else [])
@@ -180,7 +190,28 @@ class CardRow(Adw.PreferencesRow):
 
     def collection_card(self) -> collection.Card | None:
         quantity = int(self.quantity.get_value()) if hasattr(self, "quantity") else 1
-        return self.result.collection_card(quantity, self.saved_path)
+        return self.result.collection_card(quantity, self.saved_path, self.back_path)
+
+    @property
+    def back_image(self) -> np.ndarray | None:
+        """The back as it will be saved: like the front (colours, corners)."""
+        if self.back is None:
+            return None
+        return self.back.enhanced(self.strength, self.window.settings.round_corners)
+
+    def set_back(self, back: pipeline.CardResult):
+        self.back, self.back_path = back, None
+        self.back_picture.set_visible(True)
+        self.update_picture()
+
+    def save_back(self) -> Path | None:
+        """Save the back next to the saved front, as <front>_back."""
+        if self.back is None or not self.saved_path:
+            return None
+        self.back_path = pipeline.save_card(
+            self.back_image, self.saved_path.parent, f"{self.saved_path.stem}_back",
+            None, self.window.settings.image_format)
+        return self.back_path
 
     def update_owned(self, quantities: dict):
         """Show how many of this card the collection already holds."""
@@ -214,6 +245,8 @@ class CardRow(Adw.PreferencesRow):
 
     def update_picture(self):
         self.picture.set_paintable(to_texture(self.image, THUMB_HEIGHT * 2))
+        if self.back is not None:
+            self.back_picture.set_paintable(to_texture(self.back_image, THUMB_HEIGHT * 2))
 
     def set_status(self, text: str, warning: bool = False):
         self.status.set_text(text)
@@ -226,6 +259,8 @@ class CardRow(Adw.PreferencesRow):
 
     def on_rotate(self, *_):
         self.result.rotate()
+        if self.back is not None:
+            self.back.rotate()
         self.update_picture()
         self.set_saved(None)
         logger.info("Card rotated by the user: %s", self.stem)
@@ -242,6 +277,7 @@ class Window(Adw.ApplicationWindow):
         self.owned: dict[str, dict] = {}  # game id -> collection quantities by card
         self._retry_game = None
         self.busy = False
+        self.scans = 0  # scans read this session: backs pair with the last one
 
         self._add_actions()
         self.stack = Adw.ViewStack()
@@ -253,6 +289,13 @@ class Window(Adw.ApplicationWindow):
         self.scan_buttons.append(Gtk.Button(icon_name="document-open-symbolic",
                                             action_name="win.open",
                                             tooltip_text="Open scanned images…"))
+        backs = Gio.Menu()
+        backs.append("Scan Backs", "win.scan-backs")
+        backs.append("Open Scan of Backs…", "win.open-backs")
+        self.scan_buttons.append(Gtk.MenuButton(
+            label="Backs", menu_model=backs,
+            tooltip_text="Turn the cards over where they lie, then scan their backs: "
+                         "each is saved with its front (for selling)"))
         header.pack_start(self.scan_buttons)
         menu = Gio.Menu()
         section = Gio.Menu()
@@ -350,6 +393,8 @@ class Window(Adw.ApplicationWindow):
 
     def _add_actions(self):
         for name, callback in (("scan", self.on_scan), ("open", self.on_open),
+                               ("scan-backs", self.on_scan_backs),
+                               ("open-backs", self.on_open_backs),
                                ("save", self.on_save_all), ("open-folder", self.on_open_folder),
                                ("clear", self.on_clear),
                                ("open-collection", self.on_open_collection),
@@ -705,6 +750,9 @@ class Window(Adw.ApplicationWindow):
     def _update_actions(self):
         has_scanner = bool(self.scanners)
         self.lookup_action("scan").set_enabled(not self.busy and has_scanner)
+        fronts = bool(self.scan_rows())
+        self.lookup_action("scan-backs").set_enabled(not self.busy and has_scanner and fronts)
+        self.lookup_action("open-backs").set_enabled(not self.busy and fronts)
         self.lookup_action("open").set_enabled(not self.busy)
         self.lookup_action("save").set_enabled(not self.busy and bool(self.rows))
         self.lookup_action("clear").set_enabled(not self.busy and bool(self.rows))
@@ -868,6 +916,148 @@ class Window(Adw.ApplicationWindow):
         self.scan_view.start_scan()
         self.run_in_thread(work, self._process_images)
 
+    # --- backs ------------------------------------------------------------
+
+    def scan_rows(self) -> list[CardRow]:
+        """The cards of the last scan, which a scan of backs pairs with."""
+        rows = [row for row in self.rows if row.result.corners is not None]
+        last = max((row.result.scan for row in rows), default=0)
+        return [row for row in rows if row.result.scan == last]
+
+    def on_scan_backs(self, *_):
+        index = self.scanner_row.get_selected()
+        if not 0 <= index < len(self.scanners):
+            return
+        name, dpi = self.scanners[index].name, self.settings.dpi
+
+        def progress(state):
+            GLib.idle_add(self.scan_view.show_progress, state)
+
+        self.set_busy(True, "Scanning backs…")
+        self.scan_view.start_scan()
+        self.run_in_thread(lambda: scanner.scan(name, dpi, progress), self._process_backs)
+
+    def on_open_backs(self, *_):
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        image_filter = Gtk.FileFilter(name="Images")
+        for mime in ("image/png", "image/jpeg", "image/tiff", "image/bmp"):
+            image_filter.add_mime_type(mime)
+        filters.append(image_filter)
+        dialog = Gtk.FileDialog(title="Open the Scan of the Backs", filters=filters)
+
+        def chosen(dialog, task):
+            try:
+                path = dialog.open_finish(task).get_path()
+            except GLib.Error:
+                return  # cancelled
+
+            def load():
+                image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if image is None:
+                    raise ValueError(f"Cannot read {Path(path).name}")
+                return image
+
+            self.set_busy(True, "Loading…")
+            self.run_in_thread(load, self._process_backs)
+
+        dialog.open(self, None, chosen)
+
+    def _process_backs(self, image, error):
+        if error:
+            self.set_busy(False)
+            self.toast(str(error))
+            return
+        rows = self.scan_rows()
+        fronts = [row.result.corners for row in rows]
+        strength_of = {id(row): row.strength for row in rows}
+        rounded = self.settings.round_corners
+        game = rows[0].result.game if rows else self.game
+        self.title.set_label("Looking for cards…")
+        self.scan_view.show_image(image, "Looking for the backs…")
+
+        def work():
+            found = find_cards(image, game.aspect)
+            outlines = [card.corners for card in found.cards]
+            GLib.idle_add(self.scan_view.show_cards, outlines, (image.shape[1], image.shape[0]))
+            pairs = pipeline.match_backs(fronts, outlines, image.shape[1])
+            backs = {}
+            for front, back in pairs.items():
+                row = rows[front]
+                result = pipeline.CardResult(image=found.cards[back].image, game=game)
+                if row.result.turned:  # upside down there, so is its back
+                    result.rotate()
+                result.enhanced(strength_of[id(row)], rounded)  # here, not in the UI
+                backs[back] = (row, result)
+            return backs, len(found.cards)
+
+        def done(result, error):
+            self.set_busy(False)
+            if error:
+                self.toast(f"Error: {error}")
+                return
+            backs, count = result
+            for index in range(count):
+                if index in backs:
+                    row = backs[index][0]
+                    self.scan_view.card_done(index + 1, f"Back of {row.result.info.name}"
+                                             if row.result.info else "Back", True, row)
+                else:
+                    self.scan_view.card_done(index + 1, "No card was here on the last scan",
+                                             False)
+            for row, back in backs.values():
+                row.set_back(back)
+            self._backs_found([row for row, _ in backs.values()], len(rows), count)
+
+        self.run_in_thread(work, done)
+
+    def _backs_found(self, rows: list[CardRow], fronts: int, backs: int):
+        """Save the backs of cards already saved, and link them in the collection."""
+        if not rows:
+            self.toast("No back lies where a card of the last scan was: turn each card "
+                       "over where it lies")
+            return
+        saved = []
+        for row in rows:
+            try:
+                if row.save_back():
+                    saved.append(row)
+            except OSError as err:
+                logger.error("Saving the back of %s failed: %s", row.stem, err)
+        text = f"{len(rows)} back(s) found"
+        if len(rows) < fronts:
+            text += f" · {fronts - len(rows)} card(s) without back"
+        if backs > len(rows):
+            text += f" · {backs - len(rows)} back(s) without card"
+        if not saved:
+            text += ": saved with the cards"
+        self.toast(text)
+        self.link_backs([row for row in saved if row.collected])
+
+    def link_backs(self, rows: list[CardRow]):
+        """Note the saved backs of cards already in the collection there."""
+        changes: dict = {}
+        for row in rows:
+            card = row.collection_card()
+            if card and row.back_path:
+                changes.setdefault(row.result.game, []).append(
+                    (card, {"back": str(row.back_path)}))
+        if not changes:
+            return
+
+        def work():
+            for game, game_changes in changes.items():
+                collection.update(self.collection_path(game), game_changes)
+
+        def done(_result, error):
+            if isinstance(error, collection.Busy):
+                self.toast(f"{error}: the backs are not noted in it")
+            elif error:
+                self.toast(f"Could not note the backs in the collection: {error}")
+            else:
+                self.binder.reload(force=True)
+
+        self.run_in_thread(work, done)
+
     def on_open(self, *_):
         filters = Gio.ListStore.new(Gtk.FileFilter)
         image_filter = Gtk.FileFilter(name="Images")
@@ -934,7 +1124,13 @@ class Window(Adw.ApplicationWindow):
                 def detected(outlines, size=size):
                     GLib.idle_add(self.scan_view.show_cards, outlines, size)
 
-                scan = pipeline.process(image, game, progress, detected)
+                self.scans += 1
+
+                def numbered(index, total, result, scan=self.scans):
+                    result.scan = scan
+                    progress(index, total, result)
+
+                scan = pipeline.process(image, game, numbered, detected)
                 warnings += scan.warnings
                 count += len(scan.cards)
             return count, warnings
@@ -1013,6 +1209,7 @@ class Window(Adw.ApplicationWindow):
                 row.set_saved(pipeline.save_card(row.image, folder, row.stem,
                                                  row.png_info(),
                                                  self.settings.image_format))
+                row.save_back()
                 saved += 1
             except OSError as err:
                 logger.error("Saving %s failed: %s", row.stem, err)

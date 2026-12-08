@@ -492,6 +492,8 @@ def _write_row(sheet, columns, row: int, card: Card) -> None:
           Path(card.image).name if card.image else "")
     _date(cell("added"), card.added or dt.date.today().isoformat())
     cell("card_id").value = card.card_id or None
+    _link(cell("back"), Path(card.back).as_uri() if card.back else "",
+          Path(card.back).name if card.back else "")
 
 
 def _merge_row(sheet, columns, row: int, card: Card) -> None:
@@ -513,6 +515,8 @@ def _merge_row(sheet, columns, row: int, card: Card) -> None:
         _link(sheet.cell(row, columns["market"]), card.market, "Open")
     if card.card_id and not sheet.cell(row, columns["card_id"]).value:
         sheet.cell(row, columns["card_id"]).value = card.card_id
+    if card.back:  # the latest scan of a back: the one that goes with the latest image
+        _link(sheet.cell(row, columns["back"]), Path(card.back).as_uri(), Path(card.back).name)
 
 
 def _own_price(sheet, columns, row: int) -> bool:

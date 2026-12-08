@@ -22,6 +22,11 @@ selling.
   turns green once the card is recognised, or orange with a "!" if it needs a look.
   Click a card on the scan to open it. In a wide window the scan sits beside the
   list of cards.
+- **Scan the backs** (for selling): after a scan, turn each card over where it lies
+  and choose **Backs → Scan Backs** (or **Open Scan of Backs…** for an image file).
+  Every back is paired with the card that lay there (also when you turned the whole
+  page over, which mirrors them), shown beside it in the list and saved with it as
+  `<file name>_back.png`; for cards already in the collection it is noted there too.
 
 **Card recognition**
 - Reads the number printed on the card with Tesseract OCR (Yu-Gi-Oh!: the set number,
@@ -147,8 +152,8 @@ Getting cards ready to sell on Cardmarket, for the game chosen in the Cards tab:
   70 %, Light Played 60 %, Played 45 %, Poor 30 %); a price you entered in the card's
   details is used as it is. Yu-Gi-Oh! prices are the lowest of all printings, so check
   rare printings on Cardmarket.
-- **Add Back** picks the scan of the card's back (scan the backs like any card; it is
-  kept in the workbook's “Back Image” column).
+- Backs scanned with **Backs → Scan Backs** on the Scan tab show up here; **Add Back**
+  picks one by hand. It is kept in the workbook's “Back Image” column.
 - **Export for Cardmarket** writes, into `Sell/<date>/` in the game's folder, a JPEG of
   each ticked card (front and back side by side on white, named
   `<set number>_<name>_<condition>.jpg`, e.g. `SDJ-G046_Waboku_EX.jpg`) and
@@ -217,6 +222,8 @@ Tests: `python3 -m pytest`
 - A **dark background** gives the most reliable detection: leave the lid open, or lay a
   sheet of black paper over the cards. A closed white lid works too.
 - 600 dpi is plenty for most uses; 1200 dpi files get very large.
+- For the backs, turn each card over on the spot without pushing it: a back is paired
+  with the card that lay within half a card's width of it.
 - A flatbed scanner lights the card evenly from the front, so foil and holo effects
   look flat. No software can bring the shine back; for foil cards, add a phone photo
   with flash to your listing.
