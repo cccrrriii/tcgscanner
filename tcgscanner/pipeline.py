@@ -156,7 +156,7 @@ def identify(game: CardGame, image: np.ndarray, index: int,
         for code in candidates[:3]:
             result.info = game.lookup(code)
             if result.info:
-                result.code = code
+                result.code = result.info.code  # as printed: OCR may have misread it
                 break
     except http.Offline:
         logger.info("Card %d: offline, %s not looked up", index, result.code)

@@ -74,7 +74,9 @@ NAME_MARGIN = 0.05  # how much closer than any other card of its set a name must
 NAME_SETS = 3  # sets of the codes read whose card lists are compared
 NAME_WORD = 4  # shortest word of the name searched for
 NAME_SEARCHES = 3  # words searched for per language
-NAME_LINE_HEIGHT = 70  # pixels: the name is read at this height
+NAME_LINE_HEIGHT = 70
+NAME_SHIFTS = (0.0, 0.025, -0.02)  # of the card's height: where else to look for the name
+NAME_ENOUGH = 6  # letters: a name read well enough to stop looking  # pixels: the name is read at this height
 SET_CODE_RE = re.compile(r"^([A-Z0-9]{2,4})-[A-Z]{0,2}(\d{3}|S[EP]\d)$")
 KNOWN_MARKERS = {"", "EN", "E", "DE", "G", "FR", "F", "IT", "I", "PT", "P", "SP", "S",
                  "JP", "JA", "J", "KR", "K", "AE", "A"}
@@ -108,8 +110,8 @@ def parse_code(text: str) -> tuple[str, str, str] | None:
 
 
 def prefix_variants(prefix: str, limit: int = 8) -> list[str]:
-    """Spellings of a set prefix that OCR may have confused (O/0/Q, I/1)."""
-    options = {"O": "O0", "0": "0O", "Q": ("O", "0", ""), "I": "I1", "1": "1I"}
+    """Spellings of a set prefix that OCR may have confused (O/0/Q, I/1/J)."""
+    options = {"O": "O0", "0": "0O", "Q": ("O", "0", ""), "I": "I1J", "1": "1I", "J": "JI"}
     variants = [""]
     for char in prefix:
         variants = [v + alt for v in variants for alt in options.get(char, char)][:64]
@@ -119,6 +121,10 @@ def prefix_variants(prefix: str, limit: int = 8) -> list[str]:
         # of the frame pattern in front of the code.
         valid = prefix_variants(prefix[1:], limit) + prefix_variants(prefix[:-1], limit)
     return valid[:limit] or [prefix]
+
+
+def _letters(text: str) -> int:
+    return len(re.findall(r"[^\W\d_]", text))
 
 
 def format_code(parts: tuple[str, str, str]) -> str:
@@ -224,9 +230,22 @@ class YuGiOh(CardGame):
     # Recognising a card by its name ----------------------------------------
 
     def read_name(self, card: np.ndarray) -> str:
-        """The name printed at the top of the upright card, as OCR reads it."""
+        """The name printed at the top of the upright card, as OCR reads it.
+        Worn or badly cut cards put it a little higher or lower: the box is
+        tried moved too, and the reading with the most letters wins."""
+        best = ""
+        for shift in NAME_SHIFTS:
+            read = self._read_name_at(card, shift)
+            if _letters(read) > _letters(best):
+                best = read
+            if _letters(best) >= NAME_ENOUGH:
+                break
+        return best
+
+    def _read_name_at(self, card: np.ndarray, shift: float) -> str:
         h, w = card.shape[:2]
         x0, y0, x1, y1 = NAME_BOX
+        y0, y1 = max(0.0, y0 + shift), y1 + shift
         strip = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w), :3]
         if strip.size == 0:
             return ""
