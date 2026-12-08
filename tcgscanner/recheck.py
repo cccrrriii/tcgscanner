@@ -10,6 +10,7 @@ name and the card information inside it (see pngmeta).
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
@@ -19,7 +20,7 @@ import numpy as np
 
 from . import collection, pipeline, pngmeta
 from .games import http
-from .games.base import CardGame, CardInfo, number_key
+from .games.base import CardGame, CardInfo, name_similarity, number_key
 
 logger = logging.getLogger(__name__)
 
@@ -72,17 +73,18 @@ def check(game: CardGame, cards: list[collection.Card],
         if image is None:
             unchecked += 1
             continue
-        result = pipeline.identify(game, image, number)
+        # Saved images are upright: read upside down, a card's text gives
+        # chance matches.
+        result = pipeline.identify(game, image, number, upright=True)
         if result.message.startswith("Offline mode"):
             raise http.Offline("offline mode")
         if result.message.startswith("Card database not reachable"):
             raise OSError("the card database is not reachable")
+        if not result.info and _same_name(game, image, card):
+            continue  # code not readable, but the name says it is the card saved
         if not result.info:
-            # The other cards of the collection tell which sets it holds; not
-            # this card's own code, which may be the wrong one.
-            hints = list(dict.fromkeys(other.code for other in collection_cards or cards
-                                       if other is not card and other.code))
-            pipeline.identify_by_name(result, hints)
+            pipeline.identify_by_name(result, _hints(card, collection_cards or cards),
+                                      upright=True)
         if not result.info:
             unchecked += 1
             continue
@@ -93,6 +95,28 @@ def check(game: CardGame, cards: list[collection.Card],
         logger.info("%s (%s) is %s (%s)", card.code, card.name, result.info.code,
                     result.info.name)
     return changes, unchecked
+
+
+SAME_NAME = 0.72  # similarity of the name read to the card's own: it is that card
+
+
+def _same_name(game: CardGame, image: np.ndarray, card: collection.Card) -> bool:
+    read_name = getattr(game, "read_name", None)
+    if not read_name:
+        return False
+    read = read_name(image)
+    score = max(name_similarity(read, name) for name in (card.name, card.english))
+    logger.debug("%s: name read %r (%.2f)", card.code, read, score)
+    return score >= SAME_NAME
+
+
+def _hints(card: collection.Card, cards: list[collection.Card]) -> list[str]:
+    """Codes pointing to the sets a card is likely from: its own, then the
+    collection's, the most common sets first."""
+    sets = Counter(other.code.rsplit("-", 1)[0] for other in cards if "-" in other.code)
+    codes = sorted(dict.fromkeys(other.code for other in cards if other.code and other is not card),
+                   key=lambda code: -sets[code.rsplit("-", 1)[0]])
+    return list(dict.fromkeys([card.code, *codes]))
 
 
 PREVIEW_HEIGHT = 720  # px: shown up to 360 px high, sharp on HiDPI screens

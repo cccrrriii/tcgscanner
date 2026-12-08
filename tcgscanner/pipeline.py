@@ -135,11 +135,14 @@ def round_corners(image: np.ndarray, radius: float, inset: float = 0.0) -> np.nd
     return bgra
 
 
-def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
-    """Read the card's code and look it up (see also `identify_by_name`)."""
+def identify(game: CardGame, image: np.ndarray, index: int,
+             upright: bool = False) -> CardResult:
+    """Read the card's code and look it up (see also `identify_by_name`).
+    Unless the card is known to be `upright`, it is read upside down too."""
     result = CardResult(image=image, game=game, index=index)
     candidates: list[str] = []
-    for candidate in (image, cv2.rotate(image, cv2.ROTATE_180)):
+    turned = [] if upright else [cv2.rotate(image, cv2.ROTATE_180)]
+    for candidate in (image, *turned):
         candidates = game.read_codes(candidate)
         if candidates:
             result.image, result.code = candidate, candidates[0]
@@ -180,16 +183,17 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
     return result
 
 
-def identify_by_name(result: CardResult, hints: list[str]) -> bool:
+def identify_by_name(result: CardResult, hints: list[str], upright: bool = False) -> bool:
     """Recognise a card whose code was not readable or not found by its name.
     `hints` are the codes of the other cards on the scan: they are often from
     the same set and tell which printing it is. Without a code read the card
-    may be upside down: both ways are tried. Returns whether it was found."""
+    may be upside down: both ways are tried, unless it is known to be
+    `upright`. Returns whether it was found."""
     game = result.game
     if not game or result.info:
         return False
-    images = [result.image] if result.readings else [result.image,
-                                                     cv2.rotate(result.image, cv2.ROTATE_180)]
+    images = [result.image] if result.readings or upright else [
+        result.image, cv2.rotate(result.image, cv2.ROTATE_180)]
     try:
         for image in images:
             info = game.identify_by_name(image, result.readings + hints)
