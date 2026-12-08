@@ -24,6 +24,7 @@ python.install_sources(
   'tradeui.py',
   'updates.py',
   'window.py',
+  'zoomview.py',
   subdir: 'tcgscanner',
   pure: true,
 )

@@ -10,13 +10,16 @@ from . import collection, recheck
 from .games import http
 
 
-def start(view) -> None:
-    """Read the saved images of the cards shown again (in a thread), then let
-    the user choose which differences to correct."""
+def start(view, cards: list[collection.Card] | None = None) -> None:
+    """Read the saved images of `cards` (default: the cards shown) again (in a
+    thread), then let the user choose which differences to correct."""
     from .binder import missing
 
     window, game, path = view.window, view.game, view.path
-    cards = [card for card in view.visible_cards() if not missing(card)]
+    if cards is None:
+        cards = view.visible_cards()
+    cards = [card for card in cards if not missing(card)]
+    single = len(cards) == 1
     if not cards:
         return
     if window.settings.offline:
@@ -26,8 +29,9 @@ def start(view) -> None:
     bar = Gtk.ProgressBar(show_text=True, text=f"0 of {len(cards)}")
     progress = Adw.AlertDialog(
         heading="Recognising Cards Again",
-        body=(f"The saved images of {len(cards)} cards are read with the current "
-              f"recognition. Nothing is changed before you confirm."),
+        body=("The saved image of the card is read with the current recognition. "
+              if single else f"The saved images of {len(cards)} cards are read with the "
+              f"current recognition. ") + "Nothing is changed before you confirm.",
         extra_child=bar)
     progress.add_response("cancel", "Cancel")
     progress.set_can_close(False)
@@ -40,7 +44,8 @@ def start(view) -> None:
 
     def work():
         changes, unchecked = recheck.check(
-            game, cards, lambda number, total: GLib.idle_add(show, number, total), stop.is_set)
+            game, cards, lambda number, total: GLib.idle_add(show, number, total), stop.is_set,
+            view.cards)
         if changes and not stop.is_set():
             GLib.idle_add(bar.set_text, "Fetching the cards' pictures…")
             recheck.add_pictures(game, changes)
@@ -59,7 +64,10 @@ def start(view) -> None:
         else:
             changes, unchecked = result
             not_checked = f"{unchecked} could not be read" if unchecked else ""
-            if changes:
+            if single and not changes:
+                window.toast(f"{cards[0].name}: the image could not be read or recognised"
+                             if unchecked else f"{cards[0].name} is recognised as before")
+            elif changes:
                 review(view, path, changes, len(cards), not_checked)
             else:
                 window.toast("Every card recognised as before"
@@ -111,7 +119,9 @@ def review(view, path, changes: list[recheck.Change], total: int, not_checked: s
     header.pack_end(correct)
     toolbar = Adw.ToolbarView(content=scroll)
     toolbar.add_top_bar(header)
-    dialog = Adw.Dialog(title=f"{len(changes)} of {total} Cards Recognised Differently",
+    title = ("Recognised as Another Card" if total == 1
+             else f"{len(changes)} of {total} Cards Recognised Differently")
+    dialog = Adw.Dialog(title=title,
                         content_width=640, content_height=min(720, 190 + 110 * len(changes)),
                         child=toolbar)
 
