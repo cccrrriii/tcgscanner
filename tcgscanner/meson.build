@@ -12,6 +12,7 @@ python.install_sources(
   'pipeline.py',
   'pngmeta.py',
   'preview.py',
+  'grading.py',
   'recheck.py',
   'recheckui.py',
   'scanner.py',

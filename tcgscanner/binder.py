@@ -1333,12 +1333,15 @@ class BinderView(Gtk.Box):
         CardDialog(self, card).present(self.window)
 
     def save_changes(self, card: collection.Card, fields: dict):
+        self.save_many([(card, fields)], "Card updated")
+
+    def save_many(self, changes: list[tuple[collection.Card, dict]], message: str):
         path = self.path
 
         def work():
-            return collection.update(path, [(card, fields)])
+            return collection.update(path, changes)
 
-        self._write(work, "Card updated")
+        self._write(work, message)
 
     def remove(self, card: collection.Card):
         path = self.path

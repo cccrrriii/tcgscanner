@@ -7,11 +7,12 @@ changes (condition, back image) are saved into the workbook through it.
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 
 from gi.repository import Adw, Gio, GLib, Gtk, Pango
 
-from . import selling
+from . import grading, selling
 from .binder import money
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,7 @@ THUMB = 84  # px high
 SLOT = 78  # px wide: a picture or the “Add Back” button
 ICON = "io.github.cccrrriii.tcgscanner-sell-symbolic"
 CONDITIONS = list(selling.CONDITIONS)
+PREVIEW = 360  # px high: the card with its wear circled
 
 
 class SellView(Gtk.Box):
@@ -34,6 +36,10 @@ class SellView(Gtk.Box):
         self.unticked: set[tuple] = set()  # Card.key of the cards not to export
         self.quantities: dict[tuple, int] = {}  # copies to sell, where changed
         self.last_export: Path | None = None
+        # Condition suggestions by (front, back) image paths, and the rows' buttons.
+        self.assessments: dict[tuple[str, str], grading.Assessment | None] = {}
+        self.suggest_buttons: dict[tuple[str, str], list[tuple[Gtk.MenuButton, object]]] = {}
+        self.generation = 0  # of the rows: a check of older rows stops
         settings = window.settings
 
         bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6, margin_start=16,
@@ -76,6 +82,13 @@ class SellView(Gtk.Box):
         worth.append(Gtk.Label(label="€", css_classes=["dim-label"]))
         bar.append(worth)
 
+        self.use_button = Gtk.Button(
+            label="Use Suggestions", valign=Gtk.Align.CENTER,
+            tooltip_text="Set the condition suggested from the scan for every card "
+                         "whose condition you have not set yet")
+        self.use_button.connect("clicked", lambda *_: self.use_suggestions())
+        bar.append(self.use_button)
+
         self.export_button = Gtk.Button(label="Export for Cardmarket",
                                         css_classes=["suggested-action"],
                                         valign=Gtk.Align.CENTER,
@@ -92,7 +105,10 @@ class SellView(Gtk.Box):
             wrap=True, xalign=0, css_classes=["dim-label", "caption"],
             label="Prices are the market price, less for worn cards; a price you entered "
                   "in a card's details is used as it is. Cardmarket shows your photo with "
-                  "the offer: add the back of each card for it (click “Add Back”).")
+                  "the offer: add the back of each card for it (click “Add Back”). "
+                  "The condition next to it is suggested from the scan (white wear at "
+                  "corners and edges): click it to see why. Scratches, bends and dents "
+                  "do not show on a scan: check the card yourself.")
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                          margin_top=6, margin_bottom=24, margin_start=16, margin_end=16)
         column.append(hint)
@@ -130,8 +146,10 @@ class SellView(Gtk.Box):
                 offer.quantity = min(wanted, offer.quantity)
         while row := self.list.get_row_at_index(0):
             self.list.remove(row)
+        self.suggest_buttons = {}
         for offer in self.offers:
             self.list.append(self._row(offer))
+        self._assess()
         self.heading.set_label(f"Sell {self.binder.game.display_name} Cards")
         if not self.offers:
             self.empty.set_description(self._empty_text())
@@ -205,12 +223,23 @@ class SellView(Gtk.Box):
                               ellipsize=Pango.EllipsizeMode.END, tooltip_text=details))
         box.append(text)
 
+        suggest = Gtk.MenuButton(css_classes=["flat"], valign=Gtk.Align.CENTER,
+                                 label="…", tooltip_text="Checking the scan…",
+                                 sensitive=False)
+        suggest.set_size_request(96, -1)
+        key = (card.image, card.back)
+        self.suggest_buttons.setdefault(key, []).append((suggest, card))
+        if key in self.assessments:
+            self._show_suggestion(suggest, card, self.assessments[key])
+
         condition = Gtk.DropDown.new_from_strings(CONDITIONS)
         condition.set_selected(CONDITIONS.index(offer.condition))
         condition.set_valign(Gtk.Align.CENTER)
         condition.set_size_request(140, -1)  # the same width in every row
         condition.set_tooltip_text("Condition (saved with the card)")
         condition.connect("notify::selected", self._on_condition, card)
+        suggest.condition = condition
+        box.append(suggest)
         box.append(condition)
 
         copies = Gtk.SpinButton.new_with_range(1, max(1, offer.quantity), 1)
@@ -253,6 +282,113 @@ class SellView(Gtk.Box):
         texture = self.binder.textures.get(path, THUMB * 2, show) if path else None
         show(texture)
         return frame
+
+    # --- condition suggestions ---------------------------------------------------------
+
+    def _assess(self):
+        """Check the scans of the cards shown, one after the other, in the background."""
+        self.generation += 1
+        generation, game = self.generation, self.binder.game
+        todo = [key for key in self.suggest_buttons if key not in self.assessments]
+        self._show_use_button()
+        if not todo:
+            return
+
+        def work():
+            for key in todo:
+                if generation != self.generation:
+                    return
+                try:
+                    assessment = grading.assess_files(key[0], game, key[1])
+                except Exception:  # a broken image must not stop the others
+                    logger.exception("Checking %s failed", key[0])
+                    assessment = None
+                GLib.idle_add(self._assessed, key, assessment)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _assessed(self, key, assessment):
+        self.assessments[key] = assessment
+        for button, card in self.suggest_buttons.get(key, []):
+            self._show_suggestion(button, card, assessment)
+        self._show_use_button()
+        return False
+
+    def _show_suggestion(self, button: Gtk.MenuButton, card, assessment):
+        if assessment is None:
+            button.set_label("–")
+            button.set_tooltip_text("No scan of this card to check")
+            return
+        condition = assessment.condition
+        button.set_label(f"Scan: {selling.CONDITIONS[condition]}")
+        button.set_tooltip_text(f"Suggested from the scan: {condition}. Click to see why")
+        button.set_sensitive(True)
+        button.set_popover(self._suggestion_popover(button, card, assessment))
+
+    def _suggestion_popover(self, button, card, assessment) -> Gtk.Popover:
+        from .window import to_texture
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12,
+                      margin_bottom=12, margin_start=12, margin_end=12)
+        box.append(Gtk.Label(label=f"Suggested: {assessment.condition}", xalign=0,
+                             css_classes=["title-4"]))
+        pictures = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
+        box.append(pictures)
+        sides = [(card.image, assessment.front)]
+        if assessment.back:
+            sides.append((card.back, assessment.back))
+
+        def load():
+            images = []
+            for path, side in sides:
+                image = selling.read_image(path)
+                if image is not None:
+                    images.append(grading.marked(image, side))
+            return images
+
+        def loaded(images, error):
+            from .recheckui import CardPicture
+            for image in images or []:
+                pictures.append(CardPicture(to_texture(image, PREVIEW), PREVIEW))
+
+        def opened(*_):
+            if not pictures.get_first_child():
+                self.window.run_in_thread(load, loaded)
+
+        for line in assessment.findings():
+            box.append(Gtk.Label(label=line, xalign=0, wrap=True, max_width_chars=48))
+        box.append(Gtk.Label(
+            label="White wear is circled. Scratches, bends and dents do not show on a "
+                  "scan: check them yourself.",
+            xalign=0, wrap=True, max_width_chars=48, css_classes=["dim-label", "caption"]))
+        use = Gtk.Button(label=f"Use {assessment.condition}", halign=Gtk.Align.END,
+                         css_classes=["suggested-action"])
+        box.append(use)
+        popover = Gtk.Popover(child=box)
+        popover.connect("show", opened)
+
+        def chosen(*_):
+            popover.popdown()
+            button.condition.set_selected(CONDITIONS.index(assessment.condition))
+
+        use.connect("clicked", chosen)
+        return popover
+
+    def _suggestions_to_use(self) -> list[tuple]:
+        changes = []
+        for offer in self.offers:
+            assessment = self.assessments.get((offer.card.image, offer.card.back))
+            if assessment and not offer.card.condition:
+                changes.append((offer.card, {"condition": assessment.condition}))
+        return changes
+
+    def _show_use_button(self):
+        self.use_button.set_sensitive(bool(self._suggestions_to_use()))
+
+    def use_suggestions(self):
+        changes = self._suggestions_to_use()
+        if changes:
+            self.binder.save_many(changes, f"Condition set for {len(changes)} card(s)")
 
     # --- events ---------------------------------------------------------------------
 

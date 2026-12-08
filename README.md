@@ -147,6 +147,12 @@ Getting cards ready to sell on Cardmarket, for the game chosen in the Cards tab:
 
 - Show your **doubles** (every copy beyond the number you keep), the cards marked
   **For Trade**, or **all cards**, from a value you choose (e.g. 0,50 € each).
+- **Condition from the scan:** next to each card the condition its scan suggests
+  (e.g. `Scan: EX`), from the white wear at its corners and edges, on the back too if
+  scanned. Click it to see the card with the wear circled, what was found, and the
+  centring (e.g. 46/54 left to right). **Use Suggestions** sets it for every card whose
+  condition you have not set. Near Mint is the best it suggests, Played the worst:
+  scratches, bends and dents do not show on a flatbed scan, so check the card yourself.
 - Set each card's **condition** (saved into the workbook) and how many copies to sell.
   The suggested price is the market price, less for worn cards (Excellent 85 %, Good
   70 %, Light Played 60 %, Played 45 %, Poor 30 %); a price you entered in the card's

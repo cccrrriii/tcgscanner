@@ -166,6 +166,7 @@ class YuGiOh(CardGame):
     display_name = "Yu-Gi-Oh!"
     card_size_mm = (59.0, 86.0)
     corner_radius_mm = 1.5
+    border_mm = (1.4, 3.0)
     rarities = RARITIES
 
     def read_codes(self, card: np.ndarray) -> list[str]:

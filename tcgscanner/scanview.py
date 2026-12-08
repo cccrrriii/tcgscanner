@@ -277,4 +277,5 @@ class ScanView(Gtk.Overlay):
 CSS = """
 .scan-view { background: alpha(@view_fg_color, 0.04); border-radius: 12px; }
 .scan-status { padding: 6px 14px; border-radius: 999px; }
+.scan-button { padding: 10px 26px; font-weight: bold; font-size: 1.1em; }
 """

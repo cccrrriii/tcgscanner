@@ -284,8 +284,6 @@ class Window(Adw.ApplicationWindow):
         header = Adw.HeaderBar(title_widget=Adw.ViewSwitcher(
             stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
         self.scan_buttons = Gtk.Box(spacing=6)
-        self.scan_buttons.append(Gtk.Button(label="Scan", action_name="win.scan",
-                                            css_classes=["suggested-action"]))
         self.scan_buttons.append(Gtk.Button(icon_name="document-open-symbolic",
                                             action_name="win.open",
                                             tooltip_text="Open scanned images…"))
@@ -321,6 +319,10 @@ class Window(Adw.ApplicationWindow):
         self.placeholder.add_prefix(Gtk.Image(icon_name="scanner-symbolic", pixel_size=32))
         self.cards_group.add(self.placeholder)
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER, margin_start=12)
+        buttons.append(Gtk.Button(
+            child=Adw.ButtonContent(icon_name="scanner-symbolic", label="Scan"),
+            action_name="win.scan", css_classes=["suggested-action", "scan-button"],
+            tooltip_text="Scan the cards on the glass", margin_end=6))
         buttons.append(Gtk.Button(label="Clear", action_name="win.clear"))
         buttons.append(Gtk.Button(label="Save All", action_name="win.save",
                                   css_classes=["suggested-action"]))
