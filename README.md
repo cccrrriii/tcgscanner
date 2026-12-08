@@ -124,8 +124,9 @@ check) is in the app menu (☰)
     [`tcgscanner/trade.py`](tcgscanner/trade.py).
 - **Recognise Cards Again…** (in the ⋮ menu) reads the saved images of the cards shown
   with the current recognition, for cards saved before it improved. It lists the cards
-  it now sees as other cards (e.g. `OP20-DE019 → RATE-DESE1`); the ones you tick are
-  corrected:
+  it now sees as other cards (e.g. `OP20-DE019 → RATE-DESE1`), each with your scan
+  next to an official picture of the card it now is (click them to compare them larger).
+  The ones you tick are corrected:
   - the workbook row gets the right card and today's price;
   - quantity, notes and your other fields stay;
   - the image is renamed and the card information in it rewritten.

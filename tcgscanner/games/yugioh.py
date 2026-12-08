@@ -428,6 +428,17 @@ class YuGiOh(CardGame):
             return None
         return Price(value, dt.date.today().isoformat(), "Cardmarket via YGOPRODeck")
 
+    def picture_url(self, info: CardInfo) -> str:
+        """The card's picture on YGOPRODeck (English print, same artwork)."""
+        if not info.english_name:
+            return ""
+        try:
+            data = http.get_json(f"{API}/cardinfo.php", {"name": info.english_name},
+                                 max_age=PRICE_AGE)
+            return str(data["data"][0]["card_images"][0]["image_url_small"])
+        except (http.NotFound, KeyError, IndexError, TypeError):
+            return ""
+
     def number(self, code: str) -> str:
         parts = parse_code(code)
         return parts[2] if parts else ""

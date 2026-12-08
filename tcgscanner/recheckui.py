@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import Adw, Gdk, GLib, Gtk
 
 from . import collection, recheck
 from .games import http
@@ -39,9 +39,12 @@ def start(view) -> None:
         return False
 
     def work():
-        return recheck.check(game, cards,
-                             lambda number, total: GLib.idle_add(show, number, total),
-                             stop.is_set)
+        changes, unchecked = recheck.check(
+            game, cards, lambda number, total: GLib.idle_add(show, number, total), stop.is_set)
+        if changes and not stop.is_set():
+            GLib.idle_add(bar.set_text, "Fetching the cards' pictures…")
+            recheck.add_pictures(game, changes)
+        return changes, unchecked
 
     def done(result, error):
         cancelled = stop.is_set()
@@ -67,6 +70,8 @@ def start(view) -> None:
 
 
 def review(view, path, changes: list[recheck.Change], total: int, not_checked: str) -> None:
+    """The differences found, each with the scan beside the card it now is;
+    the ticked ones are corrected."""
     window = view.window
     rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE, css_classes=["boxed-list"])
     checks = []
@@ -79,41 +84,107 @@ def review(view, path, changes: list[recheck.Change], total: int, not_checked: s
         if change.name_only:
             subtitle += "\nCode not readable, recognised by the name: check the set"
         row = Adw.ActionRow(title=GLib.markup_escape_text(f"{old.code} → {new.code}"),
-                            subtitle=GLib.markup_escape_text(subtitle), subtitle_lines=3)
+                            subtitle=GLib.markup_escape_text(subtitle), subtitle_lines=4)
         check = Gtk.CheckButton(active=not change.name_only, valign=Gtk.Align.CENTER)
-        row.add_prefix(check)
+        row.add_prefix(_pictures(change))
+        row.add_prefix(check)  # prefixes are added from the right
         row.set_activatable_widget(check)
         rows.append(row)
         checks.append(check)
-    scroll = Gtk.ScrolledWindow(child=rows, propagate_natural_height=True,
-                                max_content_height=360,
+
+    body = Gtk.Label(
+        wrap=True, xalign=0, css_classes=["dim-label"],
+        label=("The ticked cards are corrected in the workbook, with today's price, and "
+               "their images are renamed. Quantity, notes and the other fields you filled "
+               "in stay. Click a picture to compare it larger."
+               + (f" {not_checked.capitalize()}." if not_checked else "")))
+    content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=6,
+                      margin_bottom=18, margin_start=18, margin_end=18)
+    content.append(body)
+    content.append(rows)
+    scroll = Gtk.ScrolledWindow(child=content, propagate_natural_height=True,
                                 hscrollbar_policy=Gtk.PolicyType.NEVER)
-    dialog = Adw.AlertDialog(
-        heading=f"{len(changes)} of {total} Cards Recognised Differently",
-        body=("The chosen cards are corrected in the workbook, with today's price, and "
-              "their images are renamed. Quantity, notes and the other fields you filled "
-              "in stay." + (f" {not_checked.capitalize()}." if not_checked else "")),
-        extra_child=scroll)
-    dialog.add_response("cancel", "Cancel")
-    dialog.add_response("apply", "Correct")
-    dialog.set_response_appearance("apply", Adw.ResponseAppearance.SUGGESTED)
-    dialog.set_default_response("apply")
+    cancel = Gtk.Button(label="Cancel")
+    correct = Gtk.Button(label="Correct", css_classes=["suggested-action"])
+    header = Adw.HeaderBar(show_end_title_buttons=False, show_start_title_buttons=False)
+    header.pack_start(cancel)
+    header.pack_end(correct)
+    toolbar = Adw.ToolbarView(content=scroll)
+    toolbar.add_top_bar(header)
+    dialog = Adw.Dialog(title=f"{len(changes)} of {total} Cards Recognised Differently",
+                        content_width=640, content_height=min(720, 190 + 110 * len(changes)),
+                        child=toolbar)
 
     def update(*_):
-        dialog.set_response_enabled("apply", any(check.get_active() for check in checks))
+        correct.set_sensitive(any(check.get_active() for check in checks))
 
     for check in checks:
         check.connect("toggled", update)
     update()
 
-    def chosen(_dialog, response):
-        if response != "apply":
-            return
+    def chosen(*_):
+        dialog.close()
         apply(view, path, [change for change, check in zip(changes, checks)
                            if check.get_active()])
 
-    dialog.connect("response", chosen)
+    cancel.connect("clicked", lambda *_: dialog.close())
+    correct.connect("clicked", chosen)
+    dialog.set_default_widget(correct)
     dialog.present(window)
+
+
+THUMB = 93  # px high, in the list
+LARGE = 360  # px high, in the popover
+
+
+class CardPicture(Gtk.Picture):
+    """A picture shown `height` px high, whatever its pixel size (sharp on HiDPI)."""
+
+    __gtype_name__ = "TcgCardPicture"
+
+    def __init__(self, texture: Gdk.Texture, height: int, **kwargs):
+        super().__init__(paintable=texture, content_fit=Gtk.ContentFit.CONTAIN,
+                         can_shrink=True, **kwargs)
+        self.height = height
+
+    def do_measure(self, orientation, for_size):
+        texture = self.get_paintable()
+        if orientation == Gtk.Orientation.VERTICAL:
+            size = self.height
+        else:
+            size = round(self.height * texture.get_intrinsic_aspect_ratio())
+        return size, size, -1, -1
+
+
+def _texture(data: bytes) -> Gdk.Texture | None:
+    if not data:
+        return None
+    try:
+        return Gdk.Texture.new_from_bytes(GLib.Bytes.new(data))
+    except GLib.Error:
+        return None
+
+
+def _pictures(change: recheck.Change) -> Gtk.Widget:
+    """The scan and, if there is one, the new card's picture; clicked, both large."""
+    shown = [(texture, label) for texture, label in (
+        (_texture(change.scan), "Your scan"),
+        (_texture(change.picture), f"{change.new.code} (official picture)")) if texture]
+    box = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER)
+    for number, (texture, label) in enumerate(shown):
+        if number:
+            box.append(Gtk.Image(icon_name="go-next-symbolic", css_classes=["dim-label"]))
+        box.append(CardPicture(texture, THUMB, tooltip_text=label))
+    if not shown:
+        return box
+    large = Gtk.Box(spacing=12, margin_top=6, margin_bottom=6, margin_start=6, margin_end=6)
+    for texture, label in shown:
+        column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        column.append(CardPicture(texture, LARGE))
+        column.append(Gtk.Label(label=label, css_classes=["caption"]))
+        large.append(column)
+    return Gtk.MenuButton(child=box, css_classes=["flat"], valign=Gtk.Align.CENTER,
+                          popover=Gtk.Popover(child=large), tooltip_text="Compare")
 
 
 def apply(view, path, changes: list[recheck.Change]) -> None:

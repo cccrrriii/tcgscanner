@@ -147,6 +147,12 @@ class CardGame(ABC):
         """The card's number within its set, from its code ("" if unknown)."""
         return ""
 
+    def picture_url(self, info: CardInfo) -> str:
+        """An official picture of the card ("" if unknown; the set list's
+        pictures are tried too). Raises OSError when the database is not
+        reachable."""
+        return ""
+
     def set_list(self, code: str, language: str, card_id: str = "", set_name: str = "",
                  max_age: float | None = SET_LIST_AGE) -> list[SetCard]:
         """Every card of the set that the card with `code` belongs to, in order

@@ -19,7 +19,7 @@ import numpy as np
 
 from . import collection, pipeline, pngmeta
 from .games import http
-from .games.base import CardGame, CardInfo
+from .games.base import CardGame, CardInfo, number_key
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,8 @@ class Change:
     card: collection.Card  # as in the collection
     new: collection.Card  # what the image shows
     name_only: bool = False  # recognised by its name: the printing may be another
+    scan: bytes = b""  # the saved image, small (PNG)
+    picture: bytes = b""  # the new card's official picture, if there is one (see add_pictures)
 
 
 def read_image(path: str | Path) -> np.ndarray | None:
@@ -83,10 +85,40 @@ def check(game: CardGame, cards: list[collection.Card],
             continue
         if result.info.code.upper() == card.code.upper():
             continue
-        changes.append(Change(card, _new_card(game, card, result.info), result.name_only))
+        changes.append(Change(card, _new_card(game, card, result.info), result.name_only,
+                              _thumbnail(image)))
         logger.info("%s (%s) is %s (%s)", card.code, card.name, result.info.code,
                     result.info.name)
     return changes, unchecked
+
+
+PREVIEW_HEIGHT = 720  # px: shown up to 360 px high, sharp on HiDPI screens
+
+
+def _thumbnail(image: np.ndarray) -> bytes:
+    height, width = image.shape[:2]
+    if height > PREVIEW_HEIGHT:
+        image = cv2.resize(image, (round(width * PREVIEW_HEIGHT / height), PREVIEW_HEIGHT),
+                           interpolation=cv2.INTER_AREA)
+    ok, data = cv2.imencode(".png", image)
+    return data.tobytes() if ok else b""
+
+
+def add_pictures(game: CardGame, changes: list[Change]) -> None:
+    """Fetch an official picture of each new card, to compare with the scan."""
+    for change in changes:
+        info = info_of(change.new)
+        try:
+            url = game.picture_url(info)
+            number = number_key(game.number(info.code))
+            if not url and number:
+                entries = game.set_list(info.code, info.language, info.card_id, info.set_name)
+                url = next((entry.image for entry in entries
+                            if number_key(entry.number) == number and entry.image), "")
+            if url.startswith("https://"):
+                change.picture = http.get_bytes(url) or b""
+        except OSError as err:
+            logger.info("No picture of %s: %s", info.code, err)
 
 
 def _new_card(game: CardGame, card: collection.Card, info: CardInfo) -> collection.Card:

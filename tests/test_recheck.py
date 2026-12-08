@@ -137,3 +137,27 @@ def test_replace_card_info_jpeg(tmp_path):
     assert data.count(pngmeta.KEYWORD.encode()) == 1
     path.write_bytes(data)
     assert recheck.read_image(path).shape == (40, 30, 3)
+
+
+def test_changes_carry_scan_and_official_picture(tmp_path, monkeypatch, game):
+    from tcgscanner.games import http
+
+    wrong, _ = saved(tmp_path, game, "OP20-DE019", "RATE-DESE1")
+    fake_reading(monkeypatch, game, {len("RATE-DESE1"): ["RATE-DESE1"]})
+    changes, _ = recheck.check(game, [collection_card("OP20-DE019", wrong)])
+    assert changes[0].scan.startswith(b"\x89PNG")
+    monkeypatch.setattr(game, "picture_url",
+                        lambda info: f"https://example.org/{info.card_id}.jpg")
+    monkeypatch.setattr(http, "get_bytes", lambda url: url.encode())
+    recheck.add_pictures(game, changes)
+    assert changes[0].picture == b"https://example.org/2.jpg"
+
+
+def test_yugioh_picture_url(monkeypatch):
+    from tcgscanner.games import http
+
+    game = GAMES["yugioh"]
+    monkeypatch.setattr(http, "get_json", lambda url, params, max_age=None: {"data": [
+        {"card_images": [{"image_url_small": "https://images.example/1_small.jpg"}]}]})
+    assert game.picture_url(CARDS["RATE-DESE1"]) == "https://images.example/1_small.jpg"
+    assert game.picture_url(CARDS["AMDE-DE018"]) == ""  # no English name
