@@ -32,8 +32,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # ARM (aarch64) only for releases, so test builds are ready sooner.
         # GitHub's free ARM runners are for public repositories only.
-        arch: ${{ fromJSON(github.event.repository.private && '["x86_64"]' || '["x86_64", "aarch64"]') }}
+        arch: ${{ fromJSON((startsWith(github.ref, 'refs/tags/v') && !github.event.repository.private) && '["x86_64", "aarch64"]' || '["x86_64"]') }}
     runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     env:
       APP_ID: io.github.cccrrriii.tcgscanner
