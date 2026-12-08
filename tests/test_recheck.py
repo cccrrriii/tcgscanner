@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -174,7 +176,18 @@ def test_name_hints_come_from_the_whole_collection(tmp_path, monkeypatch, game):
 
     monkeypatch.setattr(game, "identify_by_name", by_name)
     card = collection_card("OP20-DE019", wrong)
-    others = [card, collection_card("RATE-DESE1", ""), collection_card("AMDE-DE018", "")]
+    others = [card, collection_card("RATE-DESE1", ""), collection_card("AMDE-DE018", ""),
+              replace(collection_card("AMDE-DE018", ""), code="AMDE-DE020")]
     changes, _ = recheck.check(game, [card], collection_cards=others)
-    assert seen[0] == ["RATE-DESE1", "AMDE-DE018"]  # not the card's own, maybe wrong code
+    # Its own set first, then the collection's most common sets; read upright only.
+    assert seen == [["OP20-DE019", "AMDE-DE018", "AMDE-DE020", "RATE-DESE1"]]
     assert changes[0].name_only and changes[0].new.code == "RATE-DESE1"
+
+
+def test_card_whose_name_is_read_stays(tmp_path, monkeypatch, game):
+    wrong, _ = saved(tmp_path, game, "OP20-DE019", "x")
+    fake_reading(monkeypatch, game, {})
+    monkeypatch.setattr(game, "read_name", lambda image: "Falsche Karfe", raising=False)
+    monkeypatch.setattr(game, "identify_by_name", lambda image, hints: CARDS["RATE-DESE1"])
+    changes, unchecked = recheck.check(game, [collection_card("OP20-DE019", wrong)])
+    assert changes == [] and unchecked == 0
