@@ -950,7 +950,9 @@ class Window(Adw.ApplicationWindow):
         row = CardRow(self, result)
         if result.index:
             label = result.info.name if result.info else (result.message or "not read")
-            self.scan_view.card_done(result.index, label, result.info is not None, row)
+            # Recognised by its name only: the set may be another, worth a look.
+            ok = result.info is not None and not result.name_only
+            self.scan_view.card_done(result.index, label, ok, row)
         row.update_owned(self.owned.get(result.game.id, {}) if result.game else {})
         self.rows.append(row)
         self.cards_group.add(row)

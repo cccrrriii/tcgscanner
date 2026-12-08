@@ -10,6 +10,7 @@ name and rarities in each language. The YGOPRODeck API
 from __future__ import annotations
 
 import datetime as dt
+import locale
 import logging
 import re
 import urllib.parse
@@ -20,7 +21,8 @@ import numpy as np
 
 from .. import ocr
 from . import http
-from .base import PRICE_AGE, SET_LIST_AGE, CardGame, CardInfo, Foil, Price, SetCard
+from .base import (PRICE_AGE, SET_LIST_AGE, CardGame, CardInfo, Foil, Price, SetCard,
+                   name_similarity)
 
 API = "https://db.ygoprodeck.com/api/v7"
 logger = logging.getLogger(__name__)
@@ -50,7 +52,10 @@ EDITION_RE = re.compile(r"AUFLAGE|EDITION|EDIZIONE|EDICI|EDIC|DITION|AUFL")
 PASSCODE_RE = re.compile(r"\d{7,8}")
 WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 
-CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5})(?![0-9A-Z])")
+# The number is three digits, or for the cards of a Special Edition box "SE"
+# and a digit ("RATE-DESE1"), for those of a promotion "SP" and a digit.
+CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5}|S[EP][0-9OILS])"
+                     r"(?![0-9A-Z])")
 
 # Printed language marker -> YGOPRODeck language parameter.
 LANGUAGES = {
@@ -60,6 +65,17 @@ LANGUAGES = {
     "PT": "pt", "P": "pt",
     "SP": "es", "S": "es",
 }
+# Languages a card can be recognised by its name in, with their set code marker.
+NAME_LANGUAGES = {"de": "DE", "fr": "FR", "it": "IT", "pt": "PT", "es": "SP", "en": "EN"}
+# Similarity of a name read and a card's name that counts as the card; less
+# when the card was printed in the set the (unknown) code read points to.
+NAME_MATCH, NAME_MATCH_IN_SET = 0.85, 0.72
+NAME_MARGIN = 0.05  # how much closer than any other card of its set a name must be
+NAME_SETS = 3  # sets of the codes read whose card lists are compared
+NAME_WORD = 4  # shortest word of the name searched for
+NAME_SEARCHES = 3  # words searched for per language
+NAME_LINE_HEIGHT = 70  # pixels: the name is read at this height
+SET_CODE_RE = re.compile(r"^([A-Z0-9]{2,4})-[A-Z]{0,2}(\d{3}|S[EP]\d)$")
 KNOWN_MARKERS = {"", "EN", "E", "DE", "G", "FR", "F", "IT", "I", "PT", "P", "SP", "S",
                  "JP", "JA", "J", "KR", "K", "AE", "A"}
 _DIGIT_FIX = str.maketrans({"O": "0", "I": "1", "L": "1", "S": "5", "B": "8"})
@@ -79,6 +95,8 @@ def parse_code(text: str) -> tuple[str, str, str] | None:
             # Set prefixes have at most 4 characters: a digit in front is a
             # bit of the frame (a Link arrow's edge reads as "4" or "7").
             prefix = prefix[1:]
+        if number[:2] in ("SE", "SP") and len(number) == 3:
+            return prefix, marker, number[:2] + number[2].translate(_DIGIT_FIX)
         number = number.translate(_DIGIT_FIX)
         if len(number) > 3:
             # OCR sometimes doubles a zero ("DEOO01"): card numbers have 3 digits.
@@ -203,6 +221,147 @@ class YuGiOh(CardGame):
             if parts:
                 votes[format_code(parts)] += 1
 
+    # Recognising a card by its name ----------------------------------------
+
+    def read_name(self, card: np.ndarray) -> str:
+        """The name printed at the top of the upright card, as OCR reads it."""
+        h, w = card.shape[:2]
+        x0, y0, x1, y1 = NAME_BOX
+        strip = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w), :3]
+        if strip.size == 0:
+            return ""
+        # Names are black, white, gold or silver foil: take the letters by
+        # their difference from the frame, whatever their colour.
+        letters = ocr.letters_mask(strip)
+        ys, xs = np.nonzero(letters)
+        if len(xs) < 50:
+            return ""
+        pad = max(2, strip.shape[0] // 10)
+        letters = letters[max(0, ys.min() - pad):ys.max() + pad,
+                          max(0, xs.min() - pad):xs.max() + pad]
+        scale = NAME_LINE_HEIGHT / letters.shape[0]
+        letters = cv2.resize(letters, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        return ocr.read_text(255 - letters, psm=7, target_height=NAME_LINE_HEIGHT)
+
+    def identify_by_name(self, card: np.ndarray, hints: list[str]) -> CardInfo | None:
+        read = self.read_name(card)
+        words = sorted(set(re.findall(r"[^\W\d_]{%d,}" % NAME_WORD, read)), key=len,
+                       reverse=True)[:NAME_SEARCHES]
+        if not words:
+            return None
+        hinted = [parts for parts in map(parse_code, hints) if parts]
+        found = self._name_in_sets(read, hinted)
+        if found:
+            return found
+        printed = next((LANGUAGES.get(marker, "") for _, marker, _ in hinted if marker), "")
+        try:
+            own = (locale.getlocale()[0] or "")[:2]
+        except ValueError:
+            own = ""
+        languages = [lang for lang in dict.fromkeys([printed or own, "en"])
+                     if lang in NAME_LANGUAGES]
+        best = None  # (similarity, language, name, English name, printing, agreement)
+        for language in languages:
+            for name, english in self._names_like(words, language):
+                score = name_similarity(read, name)
+                if best is None or score > best[0]:
+                    best = (score, language, name, english, None, 0)
+            if best and best[4] is None:
+                printing, agreement = self._printing(self._card_sets(best[3]), hinted)
+                best = (*best[:4], printing, agreement)
+            if best and best[4] and best[0] >= (NAME_MATCH_IN_SET if best[5] >= 2
+                                                 else NAME_MATCH):
+                break
+        else:
+            logger.debug("Name %r not found (best: %s)", read, best and best[:3])
+            return None
+        score, language, name, english, printing, _ = best
+        prefix, number = SET_CODE_RE.match(printing["set_code"].upper()).groups()
+        code = format_code((prefix, NAME_LANGUAGES[language], number))
+        logger.info("Name %r -> %s (%.2f), %s", read, name, score, code)
+        info = self.lookup(code)
+        if not info:
+            rarity = printing.get("set_rarity", "")
+            info = CardInfo(name=name, code=code, set_name=printing.get("set_name", ""),
+                            rarity=rarity, language=language, english_name=english,
+                            rarities=[rarity] if rarity else [])
+        return info
+
+    def _name_in_sets(self, read: str, hinted: list[tuple[str, str, str]]) -> CardInfo | None:
+        """The card of the sets the codes read point to whose name is clearly
+        the closest to the name read: a set has few cards, so a name read
+        badly still picks the right one."""
+        for prefix, marker in list(dict.fromkeys((p, m) for p, m, _ in hinted))[:NAME_SETS]:
+            try:
+                cards = self.set_list(format_code((prefix, marker, "001")),
+                                      LANGUAGES.get(marker, ""))
+            except OSError:
+                continue
+            scored = sorted(((name_similarity(read, card.name), card.code) for card in cards),
+                            reverse=True)
+            if not scored or scored[0][0] < NAME_MATCH_IN_SET:
+                continue
+            if len(scored) > 1 and scored[0][0] - scored[1][0] < NAME_MARGIN:
+                continue
+            logger.info("Name %r -> %s in its set (%.2f)", read, scored[0][1], scored[0][0])
+            info = self.lookup(scored[0][1])
+            if info:
+                return info
+        return None
+
+    def _names_like(self, words: list[str], language: str) -> list[tuple[str, str]]:
+        """Card names in `language` that contain one of `words`, with their
+        English names. Yugipedia knows the names in every language; YGOPRODeck
+        searches English names regardless of case."""
+        found: dict[str, str] = {}
+        for word in words:
+            if language == "en":
+                try:
+                    data = http.get_json(f"{API}/cardinfo.php", {"fname": word})
+                except http.NotFound:
+                    continue
+                found.update((entry["name"], entry["name"]) for entry in data.get("data", [])
+                             if entry.get("name"))
+                continue
+            prop = WIKI_NAMES[language]
+            # Yugipedia's search is case-sensitive: names are mostly capitalised.
+            for spelling in dict.fromkeys([word.capitalize(), word.lower()]):
+                results = self._wiki_ask(f"[[{prop}::~*{spelling}*]]|?{prop}|limit=50")
+                for title, result in results.items():
+                    english = re.sub(r" \(.*\)$", "", title)  # "(card)", "(Master Duel)"
+                    for name in result.get("printouts", {}).get(prop, []):
+                        found.setdefault(name, english)
+                if results:
+                    break
+        return list(found.items())
+
+    def _card_sets(self, english: str) -> list[dict]:
+        """The printings of a card (English set codes), from YGOPRODeck."""
+        try:
+            data = http.get_json(f"{API}/cardinfo.php", {"name": english})
+        except http.NotFound:
+            return []
+        cards = data.get("data") or [{}]
+        return cards[0].get("card_sets", [])
+
+    @staticmethod
+    def _printing(sets: list[dict],
+                  hinted: list[tuple[str, str, str]]) -> tuple[dict | None, int]:
+        """The printing of the card the scan most likely shows: the one whose
+        set (and number) the code read points to, else the first; and how well
+        it agrees with the code read (2: same set, 3: same set and number)."""
+        sets = [s for s in sets if SET_CODE_RE.match(s.get("set_code", "").upper())]
+        if not sets:
+            return None, 0
+
+        def agreement(entry: dict) -> int:
+            prefix, number = SET_CODE_RE.match(entry["set_code"].upper()).groups()
+            return max((2 * (prefix in prefix_variants(read_prefix)) + (number == read_number)
+                        for read_prefix, _, read_number in hinted), default=0)
+
+        printing = max(sets, key=agreement)  # the first of equals
+        return printing, agreement(printing)
+
     def read_first_edition(self, card: np.ndarray) -> bool | None:
         h, w = card.shape[:2]
         x0, y0, x1, y1 = EDITION_REGION
@@ -278,8 +437,10 @@ class YuGiOh(CardGame):
         parts = parse_code(code)
         if not parts:
             return []
-        prefix, marker, _ = parts
-        exact = re.compile(rf"{re.escape(prefix)}-{re.escape(marker)}(\d{{3}})")
+        prefix, marker, number = parts
+        # The cards of a Special Edition box ("SE1") are a set of their own.
+        pattern = r"S[EP]\d" if number[:2] in ("SE", "SP") else r"\d{3}"
+        exact = re.compile(rf"{re.escape(prefix)}-{re.escape(marker)}({pattern})")
         name_property = WIKI_NAMES.get(language)
         query = f"[[Card number::~{prefix}-{marker}*]]|?Card number|?Set contains|?Rarity"
         if name_property:

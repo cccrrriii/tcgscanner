@@ -12,6 +12,8 @@ python.install_sources(
   'pipeline.py',
   'pngmeta.py',
   'preview.py',
+  'recheck.py',
+  'recheckui.py',
   'scanner.py',
   'sanestream.py',
   'scanview.py',

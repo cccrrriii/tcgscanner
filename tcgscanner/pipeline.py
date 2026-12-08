@@ -33,6 +33,8 @@ class CardResult:
     game: CardGame | None = None
     first_edition: bool | None = None
     index: int = 0  # the card's number on its scan, in reading order (0: not from a scan)
+    name_only: bool = False  # recognised by its name: the printing may be another
+    readings: list[str] = field(default_factory=list)  # the codes read, most likely first
     _enhanced: dict = field(default_factory=dict, repr=False, compare=False)
 
     def enhanced(self, strength: float, rounded: bool = False) -> np.ndarray:
@@ -134,6 +136,7 @@ def round_corners(image: np.ndarray, radius: float, inset: float = 0.0) -> np.nd
 
 
 def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
+    """Read the card's code and look it up (see also `identify_by_name`)."""
     result = CardResult(image=image, game=game, index=index)
     candidates: list[str] = []
     for candidate in (image, cv2.rotate(image, cv2.ROTATE_180)):
@@ -142,13 +145,9 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
             result.image, result.code = candidate, candidates[0]
             break
     logger.debug("Card %d: OCR candidates %s", index, candidates)
+    result.readings = candidates
     if candidates:
         result.first_edition = game.read_first_edition(result.image)
-    if not candidates:
-        logger.info("Card %d: no set code read", index)
-        result.filename = f"card-{index:02d}"
-        result.message = "Set code not readable: enter the name yourself."
-        return result
     try:
         # OCR can misread a character: the database decides between readings.
         for code in candidates[:3]:
@@ -162,6 +161,11 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
     except OSError as err:
         logger.warning("Card %d: card database not reachable: %s", index, err)
         result.message = f"Card database not reachable ({err})."
+    if not candidates:
+        logger.info("Card %d: no set code read", index)
+        result.filename = f"card-{index:02d}"
+        result.message = result.message or "Set code not readable: enter the name yourself."
+        return result
     logger.info("Card %d: code %s -> %s", index, result.code,
                 result.info.name if result.info else "not found")
     if result.info:
@@ -174,6 +178,40 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
         if not result.message:
             result.message = f"{result.code} not found in the card database: check the name."
     return result
+
+
+def identify_by_name(result: CardResult, hints: list[str]) -> bool:
+    """Recognise a card whose code was not readable or not found by its name.
+    `hints` are the codes of the other cards on the scan: they are often from
+    the same set and tell which printing it is. Without a code read the card
+    may be upside down: both ways are tried. Returns whether it was found."""
+    game = result.game
+    if not game or result.info:
+        return False
+    images = [result.image] if result.readings else [result.image,
+                                                     cv2.rotate(result.image, cv2.ROTATE_180)]
+    try:
+        for image in images:
+            info = game.identify_by_name(image, result.readings + hints)
+            if info:
+                break
+        else:
+            return False
+    except OSError as err:  # offline, or the database is not reachable
+        logger.info("Card %d: not looked up by its name: %s", result.index, err)
+        return False
+    logger.info("Card %d: recognised by its name as %s (%s)", result.index, info.name,
+                info.code)
+    if image is not result.image or result.first_edition is None:
+        result.image = image
+        result.first_edition = game.read_first_edition(image)
+    result.info, result.code, result.name_only = info, info.code, True
+    result.filename = game.filename(info)
+    result.message = " · ".join(part for part in (
+        info.set_name, info.rarity,
+        "set code not readable, recognised by the name: check the set") if part)
+    result._enhanced.clear()
+    return True
 
 
 def process(
@@ -194,11 +232,24 @@ def process(
                 "; " + " ".join(detection.warnings) if detection.warnings else "")
     scan = ScanResult(warnings=list(detection.warnings))
     total = len(detection.cards)
+    results: dict[int, CardResult] = {}
+    unknown = []
     for index, card in enumerate(detection.cards, start=1):
         result = identify(game, card.image, index)
-        scan.cards.append(result)
+        results[index] = result
+        if result.info:
+            if on_card:
+                on_card(index, total, result)
+        else:
+            unknown.append(result)
+    # Then the cards not found by their code, by their name: the cards found
+    # tell which sets (and language) the scan holds.
+    hints = [result.info.code for result in results.values() if result.info]
+    for result in unknown:
+        identify_by_name(result, hints)
         if on_card:
-            on_card(index, total, result)
+            on_card(result.index, total, result)
+    scan.cards = [results[index] for index in sorted(results)]
     return scan
 
 

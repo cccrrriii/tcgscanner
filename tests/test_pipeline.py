@@ -89,3 +89,35 @@ def test_offline_card_needs_a_name(monkeypatch):
     result = identify(game, np.zeros((860, 590, 3), np.uint8), 1)
     assert result.info is None and result.code == "AMDE-DE022"
     assert result.message == "Offline mode: enter the name yourself."
+
+
+def test_cards_not_found_by_code_are_named_with_the_sets_of_the_others(monkeypatch):
+    """The cards found by their code tell which set the scan holds: the card
+    recognised by its name is looked for there."""
+    from tcgscanner.detect import DetectedCard, DetectionResult
+    from tcgscanner.games import GAMES, CardInfo
+
+    game = GAMES["yugioh"]
+    images = [np.full((860, 590, 3), value, np.uint8) for value in (10, 20)]
+    monkeypatch.setattr(pipeline, "find_cards", lambda image, aspect: DetectionResult(
+        cards=[DetectedCard(image, np.zeros((4, 2), np.float32)) for image in images]))
+    monkeypatch.setattr(game, "read_codes",
+                        lambda image: ["AMDE-DE022"] if image[0, 0, 0] == 20 else [])
+    monkeypatch.setattr(game, "read_first_edition", lambda image: None)
+    monkeypatch.setattr(game, "lookup", lambda code: CardInfo(name="Purrely", code=code))
+    asked = []
+
+    def by_name(image, hints):
+        asked.append(hints)
+        return CardInfo(name="Isolde", code="AMDE-DE052") if image[0, 0, 0] == 10 else None
+
+    monkeypatch.setattr(game, "identify_by_name", by_name)
+    order = []
+    scan = pipeline.process(np.zeros((10, 10, 3), np.uint8), game,
+                            on_card=lambda index, total, result: order.append(index))
+    assert order == [2, 1]  # the card found by its code first
+    assert asked == [["AMDE-DE022"]]
+    first, second = scan.cards
+    assert first.info.name == "Isolde" and first.name_only and first.code == "AMDE-DE052"
+    assert "recognised by the name" in first.message
+    assert second.info.name == "Purrely" and not second.name_only

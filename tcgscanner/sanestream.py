@@ -162,6 +162,7 @@ class Device:
             self._check(status)
             if length.value:
                 out.write(bytes(buffer[:length.value]))
+                out.flush()  # the app reads the file while it grows
                 total += length.value
                 progress(total)
         out.flush()

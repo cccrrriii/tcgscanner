@@ -1,0 +1,173 @@
+"""Recognise the cards of the collection again from their saved images.
+
+A card read wrongly when it was scanned (another set number, another
+printing) keeps its wrong row until it is corrected. `check` reads the saved
+images with the current recognition and lists the cards it now sees as other
+cards; `apply` corrects the chosen ones: the workbook row, the image's file
+name and the card information inside it (see pngmeta).
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Callable
+
+import cv2
+import numpy as np
+
+from . import collection, pipeline, pngmeta
+from .games import http
+from .games.base import CardGame, CardInfo
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class Change:
+    card: collection.Card  # as in the collection
+    new: collection.Card  # what the image shows
+    name_only: bool = False  # recognised by its name: the printing may be another
+
+
+def read_image(path: str | Path) -> np.ndarray | None:
+    """A saved card image as BGR; None if it cannot be read."""
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)  # non-ASCII paths, unlike imread
+    except OSError:
+        return None
+    if not data.size:
+        return None
+    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+    if image is None:
+        return None
+    if image.ndim == 2:
+        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    if image.shape[2] == 4:  # rounded corners: put them on white, like the scanner lid
+        alpha = image[..., 3:].astype(np.float32) / 255
+        return (image[..., :3] * alpha + 255 * (1 - alpha)).round().astype(np.uint8)
+    return image
+
+
+def check(game: CardGame, cards: list[collection.Card],
+          progress: Callable[[int, int], None] | None = None,
+          cancelled: Callable[[], bool] | None = None) -> tuple[list[Change], int]:
+    """Read the saved images of `cards` again. Returns the cards now
+    recognised as other cards, and how many could not be checked (no image,
+    nothing recognised). Raises OSError (http.Offline in offline mode)
+    when the card database cannot be asked."""
+    changes, unchecked = [], 0
+    for number, card in enumerate(cards, start=1):
+        if cancelled and cancelled():
+            break
+        if progress:
+            progress(number, len(cards))
+        image = read_image(card.image) if card.image else None
+        if image is None:
+            unchecked += 1
+            continue
+        result = pipeline.identify(game, image, number)
+        if result.message.startswith("Offline mode"):
+            raise http.Offline("offline mode")
+        if result.message.startswith("Card database not reachable"):
+            raise OSError("the card database is not reachable")
+        if not result.info:
+            # The other cards of the collection tell which sets it holds; not
+            # this card's own code, which may be the wrong one.
+            hints = list(dict.fromkeys(other.code for other in cards
+                                       if other is not card and other.code))
+            pipeline.identify_by_name(result, hints)
+        if not result.info:
+            unchecked += 1
+            continue
+        if result.info.code.upper() == card.code.upper():
+            continue
+        changes.append(Change(card, _new_card(game, card, result.info), result.name_only))
+        logger.info("%s (%s) is %s (%s)", card.code, card.name, result.info.code,
+                    result.info.name)
+    return changes, unchecked
+
+
+def _new_card(game: CardGame, card: collection.Card, info: CardInfo) -> collection.Card:
+    rarities = info.rarities or ([info.rarity] if info.rarity else [])
+    if card.rarity in rarities:  # chosen by the user, and printed under this code too
+        rarity = card.rarity
+    else:
+        rarity = info.rarity or (rarities[0] if rarities else "")
+    info = replace(info, rarity=rarity)
+    return replace(card, code=info.code, name=info.name, english=info.english_name,
+                   set=info.set_name, rarity=rarity,
+                   language=(info.language or card.language).upper(),
+                   market=game.market_url(info), card_id=info.card_id, price=None,
+                   price_date="")
+
+
+def info_of(card: collection.Card) -> CardInfo:
+    return CardInfo(card.name, card.code, set_name=card.set, rarity=card.rarity,
+                    language=card.language.lower(), english_name=card.english,
+                    card_id=card.card_id)
+
+
+def add_prices(game: CardGame, changes: list[Change]) -> None:
+    """Look up the price of each new card (the old one's does not apply)."""
+    for change in changes:
+        try:
+            price = game.price(info_of(change.new), change.card.variant, max_age=3600)
+        except OSError:
+            continue
+        if price:
+            change.new.price, change.new.price_date = price.value, price.date
+
+
+def apply(path: Path, game: CardGame, changes: list[Change],
+          name_parts: list[str] | None = None) -> list[collection.Card]:
+    """Correct the cards of `changes` in the workbook at `path`, renaming
+    their images and rewriting the card information in them. Returns the
+    collection after the change; raises collection.Busy like collection.add."""
+    if collection.lock_file(path):
+        raise collection.Busy(f"{path.name} is open in another program")
+    renamed: list[tuple[Path, Path, bytes]] = []
+    try:
+        for change in changes:
+            change.new.image = str(_rename_image(game, change, name_parts, renamed))
+        return collection.reassign(path, [(change.card, change.new) for change in changes])
+    except Exception:
+        for old, new, data in reversed(renamed):  # the workbook still names the old files
+            try:
+                old.write_bytes(data)
+                if new != old:
+                    new.unlink(missing_ok=True)
+            except OSError as err:
+                logger.error("Could not restore %s: %s", old, err)
+        raise
+
+
+def _rename_image(game: CardGame, change: Change, name_parts: list[str] | None,
+                  renamed: list) -> Path | str:
+    if not change.card.image:
+        return ""
+    old = Path(change.card.image)
+    try:
+        data = old.read_bytes()
+    except OSError as err:
+        logger.warning("Image %s not renamed: %s", old, err)
+        return old
+    info = info_of(change.new)
+    stem = game.filename(info, name_parts) if name_parts else game.filename(info)
+    new = old if old.stem == stem else pipeline.unique_path(old.parent, stem, old.suffix)
+    meta = pngmeta.card_info(data) or {}
+    meta.update({"game": game.id, "code": info.code, "name": info.name,
+                 "english_name": info.english_name, "set": info.set_name,
+                 "rarity": info.rarity, "language": info.language, "card_id": info.card_id})
+    meta.pop("format", None)
+    meta.pop("saved", None)
+    try:
+        updated = pngmeta.replace_card_info(data, meta)
+    except ValueError:  # not a PNG or JPEG written by us: only the name changes
+        updated = data
+    new.write_bytes(updated)
+    renamed.append((old, new, data))
+    if new != old:
+        old.unlink()
+    return new

@@ -22,6 +22,8 @@ YGO = GAMES["yugioh"]
         ("RA01-DE042\n", ("RA01", "DE", "042")),
         ("LOB-DEOO01", ("LOB", "DE", "001")),
         ("-7AMDE-DE052", ("AMDE", "DE", "052")),
+        ("RATE-DESE1", ("RATE", "DE", "SE1")),  # Special Edition
+        ("RATE-ENSP4", ("RATE", "EN", "SP4")),
         ("LOB-DE1001", None),
         ("1234-5678", None),
         ("ATK/2500 DEF/2100", None),
@@ -233,3 +235,108 @@ def test_read_code_whose_last_digit_touches_a_link_arrow():
     y0, x0 = int(0.69 * h), int(0.45 * w)
     card[y0:y0 + region.shape[0], x0:x0 + region.shape[1]] = region
     assert GAMES["yugioh"].read_codes(card)[0] == "AMDE-DE052"
+
+
+# --- recognising a card by its name ------------------------------------------
+
+def _by_name(monkeypatch, read: str, lookup=None):
+    monkeypatch.setattr(YGO, "read_name", lambda card: read)
+    looked_up = []
+
+    def fake_lookup(code):
+        looked_up.append(code)
+        return lookup(code) if lookup else None
+    monkeypatch.setattr(YGO, "lookup", fake_lookup)
+    return looked_up
+
+
+def test_name_picks_the_card_of_the_set_read(monkeypatch):
+    """The code was misread (AMDE-DE005), the name badly: the set's card list
+    still has one card clearly closest to it."""
+    from tcgscanner.games.base import SetCard
+
+    looked_up = _by_name(monkeypatch, "ISOLDE HELDIN TWEIER EDLER RITTERGESCHICHTEN",
+                         lambda code: CardInfo(name="Isolde", code=code))
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [
+        SetCard("005", "AMDE-DE005", "Rettungs-ASS Feuerangreifer"),
+        SetCard("052", "AMDE-DE052", "Isolde, Heldin zweier Edler Rittergeschichten"),
+    ] if code.startswith("AMDE-DE") and language == "de" else [])
+    info = YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["AMDE-DE005"])
+    assert info.code == "AMDE-DE052" and looked_up == ["AMDE-DE052"]
+
+
+def test_name_found_on_yugipedia(monkeypatch):
+    """YGOPRODeck lacks many German names: Yugipedia has them. The printing
+    is the one in the set the other cards on the scan are from."""
+    _by_name(monkeypatch, "SCHONE PURRELY-ERINNERUNG")
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [])
+    monkeypatch.setattr(YGO, "_wiki_ask", lambda query, max_age=None: {
+        "Purrely Pretty Memory": {"printouts": {"German name": ["Schöne Purrely-Erinnerung"]}},
+        "Purrely Pretty Memory (Master Duel)": {
+            "printouts": {"German name": ["Schöne Purrely-Erinnerung"]}},
+    } if "Purrely" in query else {})
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardinfo.php", (("name", "Purrely Pretty Memory"),)): {"data": [{"card_sets": [
+            {"set_code": "MP24-EN100", "set_name": "Tin", "set_rarity": "Prismatic Secret Rare"},
+            {"set_code": "AMDE-EN022", "set_name": "Amazing Defenders",
+             "set_rarity": "Ultra Rare"},
+        ]}]},
+    }))
+    info = YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["AMDE-DE028"])
+    assert info.code == "AMDE-DE022"
+    assert info.name == "Schöne Purrely-Erinnerung"
+    assert info.english_name == "Purrely Pretty Memory"
+    assert info.set_name == "Amazing Defenders" and info.rarity == "Ultra Rare"
+
+
+def test_name_alike_is_not_taken(monkeypatch):
+    _by_name(monkeypatch, "Test Dragon")
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [])
+    monkeypatch.setattr(YGO, "_wiki_ask", lambda query, max_age=None: {})
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardinfo.php", (("fname", "Dragon"),)): {"data": [{"name": "Tête de Dragon Y"}]},
+        ("cardinfo.php", (("name", "Tête de Dragon Y"),)): {"data": [{"card_sets": [
+            {"set_code": "KC01-EN028", "set_name": "Kaiba", "set_rarity": "Common"}]}]},
+    }))
+    assert YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["LOB-DE001"]) is None
+
+
+def test_read_name_of_a_real_card():
+    """Silver foil letters on a scan: found by their difference from the frame."""
+    strip = cv2.imread(str(Path(__file__).parent / "data" / "name-strip.png"))
+    card = np.full((2035, 1396, 3), 128, np.uint8)
+    from tcgscanner.games.yugioh import NAME_BOX
+    y0, x0 = int(NAME_BOX[1] * 2035), int(NAME_BOX[0] * 1396)
+    card[y0:y0 + strip.shape[0], x0:x0 + strip.shape[1]] = strip
+    assert YGO.read_name(card).upper().startswith("ISOLDE")
+
+
+def test_special_edition_set_list(monkeypatch):
+    """Cards numbered SE1, SE2... are their own set, not part of the main set."""
+    asked = []
+
+    def wiki_ask(query, max_age=None):
+        asked.append(query)
+        return {"a": {"printouts": {"Card number": ["RATE-DESE1"], "Set contains": [
+                    {"fulltext": "Number 22: Zombiestein"}], "Name": ["Nummer 22: Zombiestein"]}},
+                "b": {"printouts": {"Card number": ["RATE-DE045"], "Set contains": [
+                    {"fulltext": "Lightflare Kartian"}], "Name": ["Blumen-Kartian"]}}}
+
+    monkeypatch.setattr(YGO, "_wiki_ask", wiki_ask)
+    assert [c.code for c in YGO.set_list("RATE-DESE4", "de")] == ["RATE-DESE1"]
+    assert [c.code for c in YGO.set_list("RATE-DE001", "de")] == ["RATE-DE045"]
+
+
+def test_name_picks_a_special_edition_printing(monkeypatch):
+    _by_name(monkeypatch, "PAVIANBROTBAUM")
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [])
+    monkeypatch.setattr(YGO, "_wiki_ask", lambda query, max_age=None: {
+        "Baobaboon": {"printouts": {"German name": ["Pavianbrotbaum"]}}})
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardinfo.php", (("name", "Baobaboon"),)): {"data": [{"card_sets": [
+            {"set_code": "MP18-EN009", "set_name": "Tin", "set_rarity": "Common"},
+            {"set_code": "RATE-ENSE4", "set_name": "Raging Tempest: Special Edition",
+             "set_rarity": "Super Rare"}]}]},
+    }))
+    info = YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["RATE-DE045"])
+    assert info.code == "RATE-DESE4"

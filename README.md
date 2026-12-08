@@ -29,6 +29,10 @@ selling.
   `OBF 094/197`), also on foil and holo frames and on upside-down cards.
 - Looks the card up online: name **in the card's own language** (German, French,
   Italian, Spanish or English; Yu-Gi-Oh! also Portuguese), set and rarity.
+- If the set number cannot be read, a Yu-Gi-Oh! card is recognised by its **name**
+  instead (read from the top of the card, gold and silver foil names too). The other
+  cards on the scan tell which set it is most likely from; such cards are marked to
+  check on the scan.
 - Knows when one set number was printed in several rarities (e.g. Ultra Rare and
   Collector's Rare) and lets you pick the right one per card.
 
@@ -118,6 +122,16 @@ check) is in the app menu (☰)
     number, so a German card does not match an English one.
   - Nothing is uploaded: you share the file yourself. The format is described in
     [`tcgscanner/trade.py`](tcgscanner/trade.py).
+- **Recognise Cards Again…** (in the ⋮ menu) reads the saved images of the cards shown
+  with the current recognition, for cards saved before it improved. It lists the cards
+  it now sees as other cards (e.g. `OP20-DE019 → RATE-DESE1`); the ones you tick are
+  corrected:
+  - the workbook row gets the right card and today's price;
+  - quantity, notes and your other fields stay;
+  - the image is renamed and the card information in it rewritten.
+
+  If the collection already holds the right card, the two rows become one. Cards
+  recognised only by their name are listed unticked: check the set first.
 
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
