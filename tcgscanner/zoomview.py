@@ -28,6 +28,26 @@ def load(path: str) -> Gdk.Texture | None:
         return None
 
 
+class ZoomedPicture(Gtk.Picture):
+    """A picture exactly `size` big: the scrolled window would otherwise
+    stretch it to its own width, squeezing the card."""
+
+    __gtype_name__ = "TcgZoomedPicture"
+
+    def __init__(self, texture: Gdk.Texture):
+        super().__init__(paintable=texture, content_fit=Gtk.ContentFit.CONTAIN,
+                         can_shrink=True, halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        self.size = (texture.get_width(), texture.get_height())
+
+    def set_size(self, width: int, height: int) -> None:
+        self.size = (width, height)
+        self.queue_resize()
+
+    def do_measure(self, orientation, for_size):
+        size = self.size[0 if orientation == Gtk.Orientation.HORIZONTAL else 1]
+        return size, size, -1, -1
+
+
 class ZoomView(Adw.Dialog):
     __gtype_name__ = "TcgZoomView"
 
@@ -36,9 +56,7 @@ class ZoomView(Adw.Dialog):
                          width_request=300, height_request=300)
         self.texture = texture
         self.zoom = 0.0  # 0 until shown: then fitted to the window
-        self.picture = Gtk.Picture(paintable=texture, content_fit=Gtk.ContentFit.FILL,
-                                   can_shrink=True, halign=Gtk.Align.CENTER,
-                                   valign=Gtk.Align.CENTER)
+        self.picture = ZoomedPicture(texture)
         self.scroll = Gtk.ScrolledWindow(child=self.picture, hexpand=True, vexpand=True)
         self.scroll.set_cursor(Gdk.Cursor.new_from_name("grab"))
 
@@ -114,8 +132,8 @@ class ZoomView(Adw.Dialog):
         point = ((hadj.get_value() + at[0] - self._offset(hadj)) / old,
                  (vadj.get_value() + at[1] - self._offset(vadj)) / old)
         self.zoom = zoom
-        self.picture.set_size_request(round(self.texture.get_width() * zoom),
-                                      round(self.texture.get_height() * zoom))
+        self.picture.set_size(round(self.texture.get_width() * zoom),
+                              round(self.texture.get_height() * zoom))
         self.label.set_label(f"{round(zoom * 100)} %")
 
         # The scrolled area grows at the next layout: move there once it has.
