@@ -136,6 +136,25 @@ check) is in the app menu (☰)
   If the collection already holds the right card, the two rows become one. Cards
   recognised only by their name are listed unticked: check the set first.
 
+**Sell tab**
+
+Getting cards ready to sell on Cardmarket, for the game chosen in the Cards tab:
+
+- Show your **doubles** (every copy beyond the number you keep), the cards marked
+  **For Trade**, or **all cards**, from a value you choose (e.g. 0,50 € each).
+- Set each card's **condition** (saved into the workbook) and how many copies to sell.
+  The suggested price is the market price, less for worn cards (Excellent 85 %, Good
+  70 %, Light Played 60 %, Played 45 %, Poor 30 %); a price you entered in the card's
+  details is used as it is. Yu-Gi-Oh! prices are the lowest of all printings, so check
+  rare printings on Cardmarket.
+- **Add Back** picks the scan of the card's back (scan the backs like any card; it is
+  kept in the workbook's “Back Image” column).
+- **Export for Cardmarket** writes, into `Sell/<date>/` in the game's folder, a JPEG of
+  each ticked card (front and back side by side on white, named
+  `<set number>_<name>_<condition>.jpg`, e.g. `SDJ-G046_Waboku_EX.jpg`) and
+  `sell-list.csv` with set number, name, set, rarity, language, condition (with
+  Cardmarket's abbreviation), 1st edition, copies, price and image.
+
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
 

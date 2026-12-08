@@ -13,7 +13,7 @@ import logging
 import time
 
 from . import (APP_NAME, binder, collection, enhance, ocr, pipeline, pngmeta, scanner, scanview,
-               updates)
+               sellview, updates)
 from .games import GAMES, http
 from .games.base import FILENAME_PARTS
 from .settings import Settings, base_folder, game_folder
@@ -285,6 +285,10 @@ class Window(Adw.ApplicationWindow):
         page.add(self.cards_group)
 
         binder.install_css(self.get_display())
+        # Run from the source tree, the app's own icons are not installed.
+        icons = Path(__file__).resolve().parent.parent / "data" / "icons"
+        if icons.is_dir():
+            Gtk.IconTheme.get_for_display(self.get_display()).add_search_path(str(icons))
         css = Gtk.CssProvider()
         css.load_from_string(scanview.CSS)
         Gtk.StyleContext.add_provider_for_display(self.get_display(), css,
@@ -302,9 +306,11 @@ class Window(Adw.ApplicationWindow):
         scan_page.append(self.scan_view)
         scan_page.append(page)
         self.binder = binder.BinderView(self)
+        self.sell = sellview.SellView(self)
         self.stack.add_titled_with_icon(scan_page, "scan", "Scan", "scanner-symbolic")
         self.stack.add_titled_with_icon(self.binder, "cards", "Cards",
                                         "view-grid-symbolic")
+        self.stack.add_titled_with_icon(self.sell, "sell", "Sell", sellview.ICON)
         self.stack.connect("notify::visible-child-name", self.on_tab_changed)
         self.binder.select_game(self.game)
         self.toasts = Adw.ToastOverlay(child=self.stack)
@@ -763,8 +769,10 @@ class Window(Adw.ApplicationWindow):
     def on_tab_changed(self, *_):
         tab = self.stack.get_visible_child_name()
         self.scan_buttons.set_visible(tab == "scan")
-        if tab == "cards":
+        if tab in ("cards", "sell"):
             self.binder.reload()
+        if tab == "sell":
+            self.sell.refresh()
 
     @property
     def enhance_strength(self) -> float:

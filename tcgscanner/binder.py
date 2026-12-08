@@ -992,6 +992,9 @@ class BinderView(Gtk.Box):
         self._fill_sets()
         self._show_cards(reset=False)
         self._load_set_lists()
+        sell = getattr(self.window, "sell", None)
+        if sell and self.window.stack.get_visible_child_name() == "sell":
+            sell.refresh()
 
     # --- complete sets --------------------------------------------------------
 

@@ -23,6 +23,7 @@ endforeach
 
 install_data(
   'icons/hicolor/symbolic/apps' / app_id + '-symbolic.svg',
+  'icons/hicolor/symbolic/apps' / app_id + '-sell-symbolic.svg',  # the Sell tab
   install_dir: get_option('datadir') / 'icons/hicolor/symbolic/apps',
 )
 

@@ -19,6 +19,8 @@ python.install_sources(
   'scanview.py',
   'scanworker.py',
   'selftest.py',
+  'selling.py',
+  'sellview.py',
   'settings.py',
   'trade.py',
   'tradeui.py',

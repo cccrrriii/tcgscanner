@@ -295,6 +295,25 @@ def keep_recent_scan(image: np.ndarray, stem: str) -> Path:
     return path
 
 
+def read_image(path: str | Path) -> np.ndarray | None:
+    """A saved card image as BGR; None if it cannot be read."""
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)  # non-ASCII paths, unlike imread
+    except OSError:
+        return None
+    if not data.size:
+        return None
+    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+    if image is None:
+        return None
+    if image.ndim == 2:
+        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    if image.shape[2] == 4:  # rounded corners: on white, like the scanner lid
+        alpha = image[..., 3:].astype(np.float32) / 255
+        return (image[..., :3] * alpha + 255 * (1 - alpha)).round().astype(np.uint8)
+    return image
+
+
 IMAGE_FORMATS = {"png": ".png", "jpg": ".jpg"}
 JPEG_QUALITY = 95
 

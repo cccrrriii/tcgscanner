@@ -75,6 +75,10 @@ class Settings:
     # Trade list export: offer doubles, and the missing cards as wants.
     trade_doubles: bool = True
     trade_wants: bool = True
+    # Sell tab: which cards are offered, copies kept of each, the lowest price.
+    sell_which: str = "doubles"
+    sell_keep: int = 1
+    sell_min_price: float = 0.5
     last_update_check: float = 0.0
     enhance: int = 0  # index into enhance.LEVELS
 

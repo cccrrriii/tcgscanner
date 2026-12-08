@@ -5,7 +5,7 @@ import pytest
 
 openpyxl = pytest.importorskip("openpyxl")
 
-from tcgscanner import collection, pngmeta, recheck
+from tcgscanner import collection, pipeline, pngmeta, recheck
 from tcgscanner.collection import Card
 from tcgscanner.games import GAMES, CardInfo
 from tcgscanner.pipeline import CardResult, save_card
@@ -138,7 +138,7 @@ def test_replace_card_info_jpeg(tmp_path):
     assert pngmeta.card_info(data)["code"] == "B-2"
     assert data.count(pngmeta.KEYWORD.encode()) == 1
     path.write_bytes(data)
-    assert recheck.read_image(path).shape == (40, 30, 3)
+    assert pipeline.read_image(path).shape == (40, 30, 3)
 
 
 def test_changes_carry_scan_and_official_picture(tmp_path, monkeypatch, game):
