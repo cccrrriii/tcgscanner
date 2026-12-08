@@ -22,6 +22,8 @@ YGO = GAMES["yugioh"]
         ("RA01-DE042\n", ("RA01", "DE", "042")),
         ("LOB-DEOO01", ("LOB", "DE", "001")),
         ("-7AMDE-DE052", ("AMDE", "DE", "052")),
+        ("RATE-DESE1", ("RATE", "DE", "SE1")),  # Special Edition
+        ("RATE-ENSP4", ("RATE", "EN", "SP4")),
         ("LOB-DE1001", None),
         ("1234-5678", None),
         ("ATK/2500 DEF/2100", None),
@@ -307,3 +309,34 @@ def test_read_name_of_a_real_card():
     y0, x0 = int(NAME_BOX[1] * 2035), int(NAME_BOX[0] * 1396)
     card[y0:y0 + strip.shape[0], x0:x0 + strip.shape[1]] = strip
     assert YGO.read_name(card).upper().startswith("ISOLDE")
+
+
+def test_special_edition_set_list(monkeypatch):
+    """Cards numbered SE1, SE2... are their own set, not part of the main set."""
+    asked = []
+
+    def wiki_ask(query, max_age=None):
+        asked.append(query)
+        return {"a": {"printouts": {"Card number": ["RATE-DESE1"], "Set contains": [
+                    {"fulltext": "Number 22: Zombiestein"}], "Name": ["Nummer 22: Zombiestein"]}},
+                "b": {"printouts": {"Card number": ["RATE-DE045"], "Set contains": [
+                    {"fulltext": "Lightflare Kartian"}], "Name": ["Blumen-Kartian"]}}}
+
+    monkeypatch.setattr(YGO, "_wiki_ask", wiki_ask)
+    assert [c.code for c in YGO.set_list("RATE-DESE4", "de")] == ["RATE-DESE1"]
+    assert [c.code for c in YGO.set_list("RATE-DE001", "de")] == ["RATE-DE045"]
+
+
+def test_name_picks_a_special_edition_printing(monkeypatch):
+    _by_name(monkeypatch, "PAVIANBROTBAUM")
+    monkeypatch.setattr(YGO, "set_list", lambda code, language: [])
+    monkeypatch.setattr(YGO, "_wiki_ask", lambda query, max_age=None: {
+        "Baobaboon": {"printouts": {"German name": ["Pavianbrotbaum"]}}})
+    monkeypatch.setattr(http, "get_json", fake_api({
+        ("cardinfo.php", (("name", "Baobaboon"),)): {"data": [{"card_sets": [
+            {"set_code": "MP18-EN009", "set_name": "Tin", "set_rarity": "Common"},
+            {"set_code": "RATE-ENSE4", "set_name": "Raging Tempest: Special Edition",
+             "set_rarity": "Super Rare"}]}]},
+    }))
+    info = YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["RATE-DE045"])
+    assert info.code == "RATE-DESE4"

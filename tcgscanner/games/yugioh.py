@@ -52,7 +52,10 @@ EDITION_RE = re.compile(r"AUFLAGE|EDITION|EDIZIONE|EDICI|EDIC|DITION|AUFL")
 PASSCODE_RE = re.compile(r"\d{7,8}")
 WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
 
-CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5})(?![0-9A-Z])")
+# The number is three digits, or for the cards of a Special Edition box "SE"
+# and a digit ("RATE-DESE1"), for those of a promotion "SP" and a digit.
+CODE_RE = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{2,5})-([A-Z]{0,2})([0-9OILSB]{3,5}|S[EP][0-9OILS])"
+                     r"(?![0-9A-Z])")
 
 # Printed language marker -> YGOPRODeck language parameter.
 LANGUAGES = {
@@ -72,7 +75,7 @@ NAME_SETS = 3  # sets of the codes read whose card lists are compared
 NAME_WORD = 4  # shortest word of the name searched for
 NAME_SEARCHES = 3  # words searched for per language
 NAME_LINE_HEIGHT = 70  # pixels: the name is read at this height
-SET_CODE_RE = re.compile(r"^([A-Z0-9]{2,4})-[A-Z]{0,2}(\d{3})$")
+SET_CODE_RE = re.compile(r"^([A-Z0-9]{2,4})-[A-Z]{0,2}(\d{3}|S[EP]\d)$")
 KNOWN_MARKERS = {"", "EN", "E", "DE", "G", "FR", "F", "IT", "I", "PT", "P", "SP", "S",
                  "JP", "JA", "J", "KR", "K", "AE", "A"}
 _DIGIT_FIX = str.maketrans({"O": "0", "I": "1", "L": "1", "S": "5", "B": "8"})
@@ -92,6 +95,8 @@ def parse_code(text: str) -> tuple[str, str, str] | None:
             # Set prefixes have at most 4 characters: a digit in front is a
             # bit of the frame (a Link arrow's edge reads as "4" or "7").
             prefix = prefix[1:]
+        if number[:2] in ("SE", "SP") and len(number) == 3:
+            return prefix, marker, number[:2] + number[2].translate(_DIGIT_FIX)
         number = number.translate(_DIGIT_FIX)
         if len(number) > 3:
             # OCR sometimes doubles a zero ("DEOO01"): card numbers have 3 digits.
@@ -432,8 +437,10 @@ class YuGiOh(CardGame):
         parts = parse_code(code)
         if not parts:
             return []
-        prefix, marker, _ = parts
-        exact = re.compile(rf"{re.escape(prefix)}-{re.escape(marker)}(\d{{3}})")
+        prefix, marker, number = parts
+        # The cards of a Special Edition box ("SE1") are a set of their own.
+        pattern = r"S[EP]\d" if number[:2] in ("SE", "SP") else r"\d{3}"
+        exact = re.compile(rf"{re.escape(prefix)}-{re.escape(marker)}({pattern})")
         name_property = WIKI_NAMES.get(language)
         query = f"[[Card number::~{prefix}-{marker}*]]|?Card number|?Set contains|?Rarity"
         if name_property:
