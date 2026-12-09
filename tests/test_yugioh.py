@@ -94,6 +94,7 @@ def test_prefix_variants():
     assert set(prefix_variants("RAO1")) >= {"RA01", "RAO1"}
     assert "RA01" in prefix_variants("RAOQ1")
     assert prefix_variants("PAMDE")[0] == "AMDE"
+    assert "SDJ" in prefix_variants("SDI")  # an old German Starter Deck: Joey card
 
 
 def test_lookup_corrects_ocr_confusion(monkeypatch):
@@ -340,3 +341,10 @@ def test_name_picks_a_special_edition_printing(monkeypatch):
     }))
     info = YGO.identify_by_name(np.zeros((10, 10, 3), np.uint8), ["RATE-DE045"])
     assert info.code == "RATE-DESE4"
+
+
+@pytest.mark.skipif(not ocr.available(), reason="tesseract not installed")
+def test_name_of_a_worn_card_sitting_lower():
+    # An old, worn card: its crop puts the name below the usual box.
+    card = cv2.imread(str(DATA / "worn-card.jpg"))
+    assert "WABOKU" in GAMES["yugioh"].read_name(card).upper()

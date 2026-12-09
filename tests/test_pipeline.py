@@ -121,3 +121,27 @@ def test_cards_not_found_by_code_are_named_with_the_sets_of_the_others(monkeypat
     assert first.info.name == "Isolde" and first.name_only and first.code == "AMDE-DE052"
     assert "recognised by the name" in first.message
     assert second.info.name == "Purrely" and not second.name_only
+
+
+def _card_at(x, y, width=200, height=290):
+    return np.float32([[x, y], [x + width, y], [x + width, y + height], [x, y + height]])
+
+
+def test_backs_turned_over_in_place():
+    fronts = [_card_at(50, 50), _card_at(400, 50), _card_at(50, 500)]
+    # Found in another order, a little moved; the third card is missing.
+    backs = [_card_at(410, 60), _card_at(45, 40)]
+    assert pipeline.match_backs(fronts, backs, 1000) == {1: 0, 0: 1}
+
+
+def test_backs_of_a_page_turned_over_mirror_left_to_right():
+    fronts = [_card_at(50, 50), _card_at(400, 50), _card_at(50, 500)]
+    backs = [_card_at(1200 - 400 - 200, 52), _card_at(1200 - 50 - 200, 500)]
+    assert pipeline.match_backs(fronts, backs, 1200) == {1: 0, 2: 1}
+
+
+def test_backs_too_far_away_are_left_out():
+    fronts = [_card_at(50, 50)]
+    assert pipeline.match_backs(fronts, [_card_at(50, 600)], 1000) == {}
+    assert pipeline.match_backs([], [_card_at(50, 50)], 1000) == {}
+    assert pipeline.match_backs(fronts, [], 1000) == {}

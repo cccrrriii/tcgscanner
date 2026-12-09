@@ -35,6 +35,9 @@ class CardResult:
     index: int = 0  # the card's number on its scan, in reading order (0: not from a scan)
     name_only: bool = False  # recognised by its name: the printing may be another
     readings: list[str] = field(default_factory=list)  # the codes read, most likely first
+    corners: np.ndarray | None = None  # where it lay on the scan (see detect.DetectedCard)
+    turned: bool = False  # upside down on the scan: the image is rotated by 180°
+    scan: int = 0  # which scan of the session it is from (backs pair with the last one)
     _enhanced: dict = field(default_factory=dict, repr=False, compare=False)
 
     def enhanced(self, strength: float, rounded: bool = False) -> np.ndarray:
@@ -56,7 +59,8 @@ class CardResult:
             return self.game.filename(self.info, parts)
         return self.filename
 
-    def collection_card(self, quantity: int, image: Path | None) -> collection.Card | None:
+    def collection_card(self, quantity: int, image: Path | None,
+                        back: Path | None = None) -> collection.Card | None:
         """This card as a row of the collection; None if it was not identified."""
         if not self.info:
             return None
@@ -67,6 +71,7 @@ class CardResult:
             edition=bool(self.first_edition), quantity=quantity,
             market=self.game.market_url(info) if self.game else "",
             image=str(image) if image else "", card_id=info.card_id,
+            back=str(back) if back else "",
         )
 
     def png_info(self) -> dict | None:
@@ -103,6 +108,7 @@ class CardResult:
 
     def rotate(self) -> None:
         self.image = cv2.rotate(self.image, cv2.ROTATE_180)
+        self.turned = not self.turned
         self._enhanced.clear()
 
 
@@ -135,14 +141,18 @@ def round_corners(image: np.ndarray, radius: float, inset: float = 0.0) -> np.nd
     return bgra
 
 
-def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
-    """Read the card's code and look it up (see also `identify_by_name`)."""
+def identify(game: CardGame, image: np.ndarray, index: int,
+             upright: bool = False) -> CardResult:
+    """Read the card's code and look it up (see also `identify_by_name`).
+    Unless the card is known to be `upright`, it is read upside down too."""
     result = CardResult(image=image, game=game, index=index)
     candidates: list[str] = []
-    for candidate in (image, cv2.rotate(image, cv2.ROTATE_180)):
+    turned = [] if upright else [cv2.rotate(image, cv2.ROTATE_180)]
+    for candidate in (image, *turned):
         candidates = game.read_codes(candidate)
         if candidates:
             result.image, result.code = candidate, candidates[0]
+            result.turned = candidate is not image
             break
     logger.debug("Card %d: OCR candidates %s", index, candidates)
     result.readings = candidates
@@ -153,7 +163,7 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
         for code in candidates[:3]:
             result.info = game.lookup(code)
             if result.info:
-                result.code = code
+                result.code = result.info.code  # as printed: OCR may have misread it
                 break
     except http.Offline:
         logger.info("Card %d: offline, %s not looked up", index, result.code)
@@ -180,16 +190,17 @@ def identify(game: CardGame, image: np.ndarray, index: int) -> CardResult:
     return result
 
 
-def identify_by_name(result: CardResult, hints: list[str]) -> bool:
+def identify_by_name(result: CardResult, hints: list[str], upright: bool = False) -> bool:
     """Recognise a card whose code was not readable or not found by its name.
     `hints` are the codes of the other cards on the scan: they are often from
     the same set and tell which printing it is. Without a code read the card
-    may be upside down: both ways are tried. Returns whether it was found."""
+    may be upside down: both ways are tried, unless it is known to be
+    `upright`. Returns whether it was found."""
     game = result.game
     if not game or result.info:
         return False
-    images = [result.image] if result.readings else [result.image,
-                                                     cv2.rotate(result.image, cv2.ROTATE_180)]
+    images = [result.image] if result.readings or upright else [
+        result.image, cv2.rotate(result.image, cv2.ROTATE_180)]
     try:
         for image in images:
             info = game.identify_by_name(image, result.readings + hints)
@@ -203,6 +214,8 @@ def identify_by_name(result: CardResult, hints: list[str]) -> bool:
     logger.info("Card %d: recognised by its name as %s (%s)", result.index, info.name,
                 info.code)
     if image is not result.image or result.first_edition is None:
+        if image is not result.image:
+            result.turned = not result.turned
         result.image = image
         result.first_edition = game.read_first_edition(image)
     result.info, result.code, result.name_only = info, info.code, True
@@ -236,6 +249,7 @@ def process(
     unknown = []
     for index, card in enumerate(detection.cards, start=1):
         result = identify(game, card.image, index)
+        result.corners = card.corners
         results[index] = result
         if result.info:
             if on_card:
@@ -251,6 +265,49 @@ def process(
             on_card(result.index, total, result)
     scan.cards = [results[index] for index in sorted(results)]
     return scan
+
+
+# Backs ----------------------------------------------------------------------------
+
+BACK_DISTANCE = 0.5  # of a card's width: how far a back may lie from where its front was
+
+
+def match_backs(fronts: list[np.ndarray], backs: list[np.ndarray],
+                width: int) -> dict[int, int]:
+    """Pair the cards of a scan of backs with those of the fronts, by where
+    they lie: `fronts` and `backs` are the corners of each card (see
+    detect.DetectedCard), `width` that of the scan. Each card turned over
+    where it lay keeps its place; a page turned over as a whole mirrors
+    them left to right: whichever fits better. Returns {front: back}
+    (indexes into the lists); cards without a partner close by are left out."""
+    if not fronts or not backs:
+        return {}
+    front_centres = np.array([corners.mean(axis=0) for corners in fronts])
+    back_centres = np.array([corners.mean(axis=0) for corners in backs])
+    card_width = float(np.mean([np.linalg.norm(c[1] - c[0]) for c in fronts]))
+    best: dict[int, int] = {}
+    best_cost = None
+    for mirrored in (False, True):
+        centres = back_centres.copy()
+        if mirrored:
+            centres[:, 0] = width - centres[:, 0]
+        distance = np.linalg.norm(front_centres[:, None] - centres[None], axis=2)
+        pairs, used, cost = {}, set(), 0.0
+        # Closest pairs first, each card once.
+        for flat in np.argsort(distance, axis=None):
+            front, back = divmod(int(flat), len(backs))
+            if front in pairs or back in used:
+                continue
+            if distance[front, back] > BACK_DISTANCE * card_width:
+                break
+            pairs[front] = back
+            used.add(back)
+            cost += distance[front, back]
+        # More pairs win; among as many, the closer ones.
+        key = (-len(pairs), cost)
+        if best_cost is None or key < best_cost:
+            best, best_cost = pairs, key
+    return best
 
 
 def unique_path(folder: Path, stem: str, suffix: str = ".png") -> Path:
@@ -289,6 +346,25 @@ def keep_recent_scan(image: np.ndarray, stem: str) -> Path:
     for stale in old[RECENT_SCANS:]:
         stale.unlink(missing_ok=True)
     return path
+
+
+def read_image(path: str | Path) -> np.ndarray | None:
+    """A saved card image as BGR; None if it cannot be read."""
+    try:
+        data = np.fromfile(str(path), dtype=np.uint8)  # non-ASCII paths, unlike imread
+    except OSError:
+        return None
+    if not data.size:
+        return None
+    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
+    if image is None:
+        return None
+    if image.ndim == 2:
+        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
+    if image.shape[2] == 4:  # rounded corners: on white, like the scanner lid
+        alpha = image[..., 3:].astype(np.float32) / 255
+        return (image[..., :3] * alpha + 255 * (1 - alpha)).round().astype(np.uint8)
+    return image
 
 
 IMAGE_FORMATS = {"png": ".png", "jpg": ".jpg"}

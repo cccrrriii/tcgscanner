@@ -151,3 +151,28 @@ def test_own_price_is_kept(tmp_path):
     assert saved.price is None and not saved.own_price
     [saved] = collection.update(path, [(saved, {"price": 0.29, "price_date": "2026-12-07"})])
     assert saved.price == 0.29 and saved.price_date == "2026-12-07"
+
+
+def test_back_image_is_kept_and_removed(tmp_path):
+    path = collection.path_for(tmp_path, "yugioh")
+    collection.add(path, [card()])
+    back = str(tmp_path / "Rückseite AMDE-DE018.png")
+    cards = collection.update(path, [(collection.load(path)[0], {"back": back})])
+    assert cards[0].back == back
+    headers = [c.value for c in openpyxl.load_workbook(path)["Cards"][1]]
+    assert headers[-1] == "Back Image"
+    cards = collection.update(path, [(cards[0], {"back": ""})])
+    assert cards[0].back == ""
+
+
+def test_added_card_brings_its_back(tmp_path):
+    path = collection.path_for(tmp_path, "yugioh")
+    first = str(tmp_path / "first_back.png")
+    [saved] = collection.add(path, [card(back=first)])
+    assert saved.back == first
+    # Adding it again without a back keeps the one there; a new back replaces it.
+    [saved] = collection.add(path, [card()])
+    assert saved.back == first and saved.quantity == 2
+    second = str(tmp_path / "second_back.png")
+    [saved] = collection.add(path, [card(back=second)])
+    assert saved.back == second

@@ -96,6 +96,9 @@ class CardGame(ABC):
     # scans and rounded up a little: a sliver less card looks better than a
     # speck of scanner lid in the corner.
     corner_radius_mm: float = 0.0
+    # Width of the printed border around the card's frame in millimetres
+    # (narrowest, widest when well printed), to measure centring; None: unknown.
+    border_mm: tuple[float, float] | None = None
     # Rarities the user can pick from when the database is unsure.
     rarities: list[str] = []
     # Printings the scan cannot tell apart (e.g. holo), offered in the collection.
@@ -145,6 +148,12 @@ class CardGame(ABC):
 
     def number(self, code: str) -> str:
         """The card's number within its set, from its code ("" if unknown)."""
+        return ""
+
+    def picture_url(self, info: CardInfo) -> str:
+        """An official picture of the card ("" if unknown; the set list's
+        pictures are tried too). Raises OSError when the database is not
+        reachable."""
         return ""
 
     def set_list(self, code: str, language: str, card_id: str = "", set_name: str = "",

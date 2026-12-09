@@ -28,7 +28,7 @@ from gi.repository import (
     Pango,
 )
 
-from . import collection, foil, recheckui, tradeui
+from . import collection, foil, recheckui, tradeui, zoomview
 from .games import GAMES, CardInfo, http
 from .games.base import Foil, SetCard, number_key
 
@@ -43,6 +43,7 @@ TILT_DEGREES = 9.0
 SORTS = [("Number", "number"), ("Price: High to Low", "price-desc"),
          ("Price: Low to High", "price-asc"), ("Name", "name")]
 ALL_SETS = None  # sidebar entry with every card
+ADDED_TODAY = ("added", "today")  # sidebar entry with the cards added today
 
 CSS = """
 .binder { background-color: #141519; }
@@ -339,6 +340,11 @@ def _push_missing(snapshot):
 def _pop_missing(snapshot):
     snapshot.pop()
     snapshot.pop()
+
+
+def added_on(cards: list[collection.Card], day: dt.date) -> list[collection.Card]:
+    """The cards added (first scanned) on `day`."""
+    return [card for card in cards if card.added[:10] == day.isoformat()]
 
 
 def missing(card: collection.Card | None) -> bool:
@@ -986,6 +992,9 @@ class BinderView(Gtk.Box):
         self._fill_sets()
         self._show_cards(reset=False)
         self._load_set_lists()
+        sell = getattr(self.window, "sell", None)
+        if sell and self.window.stack.get_visible_child_name() == "sell":
+            sell.refresh()
 
     # --- complete sets --------------------------------------------------------
 
@@ -1091,7 +1100,7 @@ class BinderView(Gtk.Box):
     @property
     def showing_missing(self) -> bool:
         return (self.window.settings.set_lists and self.missing_button.get_active()
-                and self.current_set is not ALL_SETS
+                and self.in_a_set
                 and not self.search.get_text().strip()
                 and bool(self.set_lists.get((self.game.id, self.current_set))))
 
@@ -1104,6 +1113,9 @@ class BinderView(Gtk.Box):
         while row := self.set_list.get_row_at_index(0):
             self.set_list.remove(row)
         entries = [(ALL_SETS, "All Cards", self.cards)]
+        today = self.added_today()
+        if today or selected == ADDED_TODAY:
+            entries.append((ADDED_TODAY, "Added Today", today))
         entries += [(name, name, [c for c in self.cards if c.set == name]) for name in self._sets()]
         for key, title, cards in entries:
             row = Gtk.ListBoxRow()
@@ -1114,7 +1126,7 @@ class BinderView(Gtk.Box):
             heading.append(Gtk.Label(label=title, xalign=0, hexpand=True,
                                      ellipsize=Pango.EllipsizeMode.END))
             details = summary(cards, self.show_prices)
-            done = self.progress(key) if key is not ALL_SETS else None
+            done = self.progress(key) if key not in (ALL_SETS, ADDED_TODAY) else None
             if done:
                 details += f" · {done[0]} / {done[1]}"
                 if done[0] == done[1]:
@@ -1138,12 +1150,22 @@ class BinderView(Gtk.Box):
         self.total_label.set_label(f"{self.game.display_name}: {summary(self.cards, self.show_prices)}")
         self._filling = False
 
+    @property
+    def in_a_set(self) -> bool:
+        """Whether one set is shown (not All Cards or Added Today)."""
+        return self.current_set not in (ALL_SETS, ADDED_TODAY)
+
+    def added_today(self) -> list[collection.Card]:
+        return added_on(self.cards, dt.date.today())
+
     def visible_cards(self) -> list[collection.Card]:
         cards = self.cards
         query = self.search.get_text().strip().lower()
         if query:
             cards = [c for c in cards
                      if query in f"{c.name} {c.english} {c.code} {c.set}".lower()]
+        elif self.current_set == ADDED_TODAY:
+            cards = self.added_today()
         elif self.current_set is not ALL_SETS:
             cards = [c for c in cards if c.set == self.current_set]
             if self.showing_missing:
@@ -1169,18 +1191,18 @@ class BinderView(Gtk.Box):
         if query:
             self.heading.set_label(f"Search: {query}")
         else:
-            self.heading.set_label("All Cards" if self.current_set is ALL_SETS
-                                   else self.current_set)
+            self.heading.set_label({ALL_SETS: "All Cards", ADDED_TODAY: "Added Today"}
+                                   .get(self.current_set, self.current_set))
         owned = [card for card in cards if not missing(card)]
         text = summary(owned, self.show_prices) if owned else ""
-        done = self.progress(self.current_set) if self.current_set is not ALL_SETS else None
+        done = self.progress(self.current_set) if self.in_a_set else None
         if done and not query:
             text += f" · {done[0]} of {done[1]} in the set"
             if done[0] == done[1]:
                 text += " · complete ★"
         self.subheading.set_label(text)
         # In a set the toggle shows its missing cards; the set's order is fixed then.
-        in_set = self.current_set is not ALL_SETS and not query
+        in_set = self.in_a_set and not query
         self.missing_button.set_sensitive(in_set)
         self.missing_button.set_tooltip_text(
             "Show the cards of this set you don't have, in grey" if in_set
@@ -1311,12 +1333,15 @@ class BinderView(Gtk.Box):
         CardDialog(self, card).present(self.window)
 
     def save_changes(self, card: collection.Card, fields: dict):
+        self.save_many([(card, fields)], "Card updated")
+
+    def save_many(self, changes: list[tuple[collection.Card, dict]], message: str):
         path = self.path
 
         def work():
-            return collection.update(path, [(card, fields)])
+            return collection.update(path, changes)
 
-        self._write(work, "Card updated")
+        self._write(work, message)
 
     def remove(self, card: collection.Card):
         path = self.path
@@ -1402,6 +1427,12 @@ class CardDialog(Adw.Dialog):
             texture = view.textures.get(image, LARGE_HEIGHT, picture.set_paintable)
             if texture:
                 picture.set_paintable(texture)
+            # Click to look at it closely.
+            picture.set_cursor(Gdk.Cursor.new_from_name("zoom-in"))
+            picture.set_tooltip_text("Zoom In")
+            click = Gtk.GestureClick()
+            click.connect("released", lambda *_: self._zoom(image))
+            picture.add_controller(click)
 
         page = Adw.PreferencesPage()
         facts = Adw.PreferencesGroup()
@@ -1469,6 +1500,12 @@ class CardDialog(Adw.Dialog):
                 file=Gio.File.new_for_path(card.image)).open_containing_folder(
                     view.window, None, None))
             buttons.append(show)
+        if card.image and Path(card.image).is_file():
+            again = Gtk.Button(label="Recognise Again", css_classes=["pill"],
+                               tooltip_text="Read this card's image again with the current "
+                                            "recognition, to correct a wrong card")
+            again.connect("clicked", self._on_recognise)
+            buttons.append(again)
         remove = Gtk.Button(label="Remove", css_classes=["pill", "destructive-action"])
         remove.connect("clicked", self._on_remove)
         buttons.append(remove)
@@ -1494,6 +1531,15 @@ class CardDialog(Adw.Dialog):
         narrow.add_setter(buttons, "orientation", Gtk.Orientation.VERTICAL)
         self.add_breakpoint(narrow)
         self.connect("closed", self._on_closed)
+
+    def _zoom(self, image: str):
+        if not zoomview.show(self, image, self.card.name):
+            self.view.window.toast(f"Cannot open the image of {self.card.name}")
+
+    def _on_recognise(self, *_):
+        # Saves the fields changed here first (see _on_closed).
+        self.close()
+        recheckui.start(self.view, [self.card])
 
     def _choice(self, title: str, options: list[str], current: str) -> Adw.ComboRow:
         values = ["–", *options]

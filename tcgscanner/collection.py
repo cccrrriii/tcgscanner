@@ -60,6 +60,7 @@ COLUMNS = [
     Column("image", "Image", 30, True),
     Column("added", "Added", 12, True),
     Column("card_id", "Card ID", 12, True),  # the card in the game's database
+    Column("back", "Back Image", 30, True),  # the scan of the card's back, for selling
 ]
 # Columns the user may change from the app, besides these.
 EDITABLE = ["quantity", "condition", "variant", "location", "trade", "notes"]
@@ -92,6 +93,7 @@ class Card:
     trade: str = ""
     notes: str = ""
     card_id: str = ""
+    back: str = ""  # path of the scan of the card's back
     row: int = field(default=0, compare=False)
 
     @property
@@ -148,6 +150,9 @@ def load(path: Path) -> list[Card]:
         if "image" in columns:
             target = _link_target(sheet.cell(row, columns["image"]))
             card.image = _path_from_uri(target) if target.startswith("file:") else target
+        if "back" in columns:
+            target = _link_target(sheet.cell(row, columns["back"]))
+            card.back = _path_from_uri(target) if target.startswith("file:") else target
         cards.append(card)
     return cards
 
@@ -237,7 +242,8 @@ def add(path: Path, cards: list[Card], variants: list[str] | None = None) -> lis
 
 def update(path: Path, changes: list[tuple[Card, dict]]) -> list[Card]:
     """Change cells of cards loaded with `load`: `changes` pairs a card with
-    {key: value} for the keys in EDITABLE and "price" / "price_date".
+    {key: value} for the keys in EDITABLE, "price" / "price_date" and "back"
+    (the path of the back's image; "" to remove it).
     Returns the collection after the change; raises Busy like `add`."""
     if lock_file(path):
         raise Busy(f"{path.name} is open in another program")
@@ -253,6 +259,12 @@ def update(path: Path, changes: list[tuple[Card, dict]]) -> list[Card]:
                 if new.price is not None and not new.own_price and _own_price(sheet, columns, row):
                     continue  # the user's own price stays
                 _write_price(sheet, columns, row, new)
+            elif key == "back":
+                cell = sheet.cell(row, columns["back"])
+                if value:
+                    _link(cell, Path(value).as_uri(), Path(value).name)
+                else:
+                    _clear_cell(cell)
             elif key == "quantity":
                 sheet.cell(row, columns["quantity"]).value = int(value)
             elif key in EDITABLE:
@@ -342,7 +354,8 @@ def _join_rows(sheet, columns, target: int, row: int) -> None:
             return 0
 
     sheet.cell(target, columns["quantity"]).value = number(target) + number(row)
-    for key in ["name", "english", "set", "market", "image", "card_id", "price"] + EDITABLE[1:]:
+    for key in ["name", "english", "set", "market", "image", "card_id", "back",
+                "price"] + EDITABLE[1:]:
         if key in columns and sheet.cell(target, columns[key]).value in (None, ""):
             source = sheet.cell(row, columns[key])
             if source.value not in (None, ""):
@@ -479,6 +492,8 @@ def _write_row(sheet, columns, row: int, card: Card) -> None:
           Path(card.image).name if card.image else "")
     _date(cell("added"), card.added or dt.date.today().isoformat())
     cell("card_id").value = card.card_id or None
+    _link(cell("back"), Path(card.back).as_uri() if card.back else "",
+          Path(card.back).name if card.back else "")
 
 
 def _merge_row(sheet, columns, row: int, card: Card) -> None:
@@ -500,6 +515,8 @@ def _merge_row(sheet, columns, row: int, card: Card) -> None:
         _link(sheet.cell(row, columns["market"]), card.market, "Open")
     if card.card_id and not sheet.cell(row, columns["card_id"]).value:
         sheet.cell(row, columns["card_id"]).value = card.card_id
+    if card.back:  # the latest scan of a back: the one that goes with the latest image
+        _link(sheet.cell(row, columns["back"]), Path(card.back).as_uri(), Path(card.back).name)
 
 
 def _own_price(sheet, columns, row: int) -> bool:

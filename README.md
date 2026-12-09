@@ -22,6 +22,11 @@ selling.
   turns green once the card is recognised, or orange with a "!" if it needs a look.
   Click a card on the scan to open it. In a wide window the scan sits beside the
   list of cards.
+- **Scan the backs** (for selling): after a scan, turn each card over where it lies
+  and choose **Backs → Scan Backs** (or **Open Scan of Backs…** for an image file).
+  Every back is paired with the card that lay there (also when you turned the whole
+  page over, which mirrors them), shown beside it in the list and saved with it as
+  `<file name>_back.png`; for cards already in the collection it is noted there too.
 
 **Card recognition**
 - Reads the number printed on the card with Tesseract OCR (Yu-Gi-Oh!: the set number,
@@ -33,6 +38,11 @@ selling.
   instead (read from the top of the card, gold and silver foil names too). The other
   cards on the scan tell which set it is most likely from; such cards are marked to
   check on the scan.
+- Shows each recognised card's **Cardmarket price** right away, and above the list
+  the number of cards and what they are worth together (with Prices on in the
+  preferences; Yu-Gi-Oh! prices are the lowest of all printings). Cards worth at least
+  the value you choose in the preferences (**Mark Valuable Cards**, 1 € to start with)
+  are marked **★ Valuable**, so they don't end up in the bulk box.
 - Knows when one set number was printed in several rarities (e.g. Ultra Rare and
   Collector's Rare) and lets you pick the right one per card.
 
@@ -93,14 +103,16 @@ check) is in the app menu (☰)
 
 - Your collection as a binder: 3 × 3 pockets per page, two pages side by side when the
   window is wide enough. Pick the game, a set or search by name or number in the sidebar;
-  sort by number, price or name.
+  sort by number, price or name. **Added Today** shows the cards you scanned today.
 - Hover a card (or move to it with the keyboard) and it comes out of its pocket, bigger,
   with name, set number, rarity and price. Where the real card is foil (the name of a
   Rare, the picture of a Super Rare, a reverse holo's frame…), it shines and glitters as
   it tilts. Foil names shine in gold (Ultra Rare) or silver (Rare, Secret Rare).
 - Click a card for everything about it: change quantity, condition, variant, storage,
   for trade, notes and your own price (saved into the workbook), open it on Cardmarket, show the image
-  file or remove the card from the collection.
+  file or remove the card from the collection. **Recognise Again** reads this one card's
+  image again (see below). Click the picture to look at the card closely: zoom with the
+  mouse wheel, a pinch, `+`/`-` or the buttons, drag to move, double-click for full size.
 - **Show Missing**: in a set, every card has its own pocket by its number, as in a
   binder sorted by set number; the cards you don't have are shown in grey (Pokémon with
   the official picture, Yu-Gi-Oh! with name and number). The sidebar shows how many cards
@@ -124,14 +136,42 @@ check) is in the app menu (☰)
     [`tcgscanner/trade.py`](tcgscanner/trade.py).
 - **Recognise Cards Again…** (in the ⋮ menu) reads the saved images of the cards shown
   with the current recognition, for cards saved before it improved. It lists the cards
-  it now sees as other cards (e.g. `OP20-DE019 → RATE-DESE1`); the ones you tick are
-  corrected:
+  it now sees as other cards (e.g. `OP20-DE019 → RATE-DESE1`), each with your scan
+  next to an official picture of the card it now is (click them to compare them larger).
+  The ones you tick are corrected:
   - the workbook row gets the right card and today's price;
   - quantity, notes and your other fields stay;
   - the image is renamed and the card information in it rewritten.
 
   If the collection already holds the right card, the two rows become one. Cards
   recognised only by their name are listed unticked: check the set first.
+
+**Sell tab**
+
+Getting cards ready to sell on Cardmarket, for the game chosen in the Cards tab. The
+cards are laid out as in the binder, each with its back in the corner; click a card for
+its details:
+
+- Show your **doubles** (every copy beyond the number you keep), the cards marked
+  **For Trade**, or **all cards**, from a value you choose (e.g. 0,50 € each).
+- **Condition from the scan:** next to each card the condition its scan suggests
+  (e.g. `Scan: EX`), from the white wear at its corners and edges, on the back too if
+  scanned. Click it to see the card with the wear circled, what was found, and the
+  centring (e.g. 46/54 left to right). **Use Suggestions** sets it for every card whose
+  condition you have not set. Near Mint is the best it suggests, Played the worst:
+  scratches, bends and dents do not show on a flatbed scan, so check the card yourself.
+- Set each card's **condition** (saved into the workbook) and how many copies to sell.
+  The suggested price is the market price, less for worn cards (Excellent 85 %, Good
+  70 %, Light Played 60 %, Played 45 %, Poor 30 %); a price you entered in the card's
+  details is used as it is. Yu-Gi-Oh! prices are the lowest of all printings, so check
+  rare printings on Cardmarket.
+- Backs scanned with **Backs → Scan Backs** on the Scan tab show up here; **Add Back**
+  (the + in the card's corner) picks one by hand. It is kept in the workbook's “Back Image” column.
+- **Export for Cardmarket** writes, into `Sell/<date>/` in the game's folder, a JPEG of
+  each ticked card (front and back side by side on white, named
+  `<set number>_<name>_<condition>.jpg`, e.g. `SDJ-G046_Waboku_EX.jpg`) and
+  `sell-list.csv` with set number, name, set, rarity, language, condition (with
+  Cardmarket's abbreviation), 1st edition, copies, price and image.
 
 Supported games: **Yu-Gi-Oh!** and **Pokémon**. More games are planned, and you can help:
 see [Help add more card games](#help-add-more-card-games).
@@ -195,6 +235,8 @@ Tests: `python3 -m pytest`
 - A **dark background** gives the most reliable detection: leave the lid open, or lay a
   sheet of black paper over the cards. A closed white lid works too.
 - 600 dpi is plenty for most uses; 1200 dpi files get very large.
+- For the backs, turn each card over on the spot without pushing it: a back is paired
+  with the card that lay within half a card's width of it.
 - A flatbed scanner lights the card evenly from the front, so foil and holo effects
   look flat. No software can bring the shine back; for foil cards, add a phone photo
   with flash to your listing.

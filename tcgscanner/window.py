@@ -7,13 +7,15 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 import logging
 import time
 
+from .detect import find_cards
 from . import (APP_NAME, binder, collection, enhance, ocr, pipeline, pngmeta, scanner, scanview,
-               updates)
+               sellview, updates)
+from .binder import money
 from .games import GAMES, http
 from .games.base import FILENAME_PARTS
 from .settings import Settings, base_folder, game_folder
@@ -53,6 +55,10 @@ class CardRow(Adw.PreferencesRow):
         self.saved_path: Path | None = None
         self.collected = False  # added to the collection: saving again won't add it twice
         self.strength = window.enhance_strength
+        self.back: pipeline.CardResult | None = None  # the scan of the card's back
+        self.back_path: Path | None = None
+        self.price = None  # games.base.Price, once looked up
+        self.price_label: Gtk.Label | None = None
 
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
@@ -62,6 +68,12 @@ class CardRow(Adw.PreferencesRow):
         preview.set_cursor(Gdk.Cursor.new_from_name("zoom-in"))
         preview.connect("clicked", lambda *_: window.show_preview(self))
         box.append(preview)
+        # The back, once scanned (see Window.on_scan_backs).
+        self.back_picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN,
+                                        visible=False, tooltip_text="Back",
+                                        valign=Gtk.Align.CENTER)
+        self.back_picture.set_size_request(int(THUMB_HEIGHT / 1.46), THUMB_HEIGHT)
+        box.append(self.back_picture)
 
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, hexpand=True,
                        valign=Gtk.Align.CENTER)
@@ -84,6 +96,7 @@ class CardRow(Adw.PreferencesRow):
         if result.info and result.game:
             self._add_rarity_menu(info, result)
             self._add_quantity()
+            self._add_price()
         box.append(info)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
@@ -138,7 +151,8 @@ class CardRow(Adw.PreferencesRow):
         self.strength = strength
         self.set_saved(None)
         # Enhancing a 600 dpi card takes a moment: do it off the UI thread.
-        self.window.run_in_thread(lambda: self.image, lambda *_: self.update_picture())
+        self.window.run_in_thread(lambda: (self.image, self.back_image),
+                                  lambda *_: self.update_picture())
 
     def _add_rarity_menu(self, info: Gtk.Box, result: pipeline.CardResult):
         known = result.info.rarities or ([result.info.rarity] if result.info.rarity else [])
@@ -170,6 +184,45 @@ class CardRow(Adw.PreferencesRow):
         self.quantity_widgets = [self.options.get_child_at(0, 2), box]
         self.show_quantity(self.window.settings.add_to_collection)
 
+    def _add_price(self):
+        if not self.window.settings.prices:
+            return
+        self._option_label("Price", 3)
+        self.price_label = Gtk.Label(xalign=0, css_classes=["heading", "numeric"],
+                                     label="…", tooltip_text="Looking up the price…")
+        self.valuable_badge = Gtk.Label(label="★ Valuable", visible=False,
+                                        css_classes=["valuable-badge", "caption"],
+                                        valign=Gtk.Align.CENTER)
+        box = Gtk.Box(spacing=8)
+        box.append(self.price_label)
+        box.append(self.valuable_badge)
+        self.options.attach(box, 1, 3, 1, 1)
+        self.quantity.connect("value-changed", lambda *_: self.window.show_total())
+
+    @property
+    def valuable(self) -> bool:
+        limit = self.window.settings.valuable
+        return bool(self.price and limit > 0 and self.price.value >= limit)
+
+    def show_price(self, price, error: str = "", refresh_only: bool = False) -> bool:
+        self.price = price
+        if self.price_label:
+            if price:
+                self.price_label.set_label(money(price.value))
+                self.price_label.set_tooltip_text(
+                    f"Each, from {price.source} ({price.date})")
+            elif not refresh_only:
+                self.price_label.set_label("–")
+                self.price_label.set_tooltip_text(error or "No price known for this card")
+            self.valuable_badge.set_visible(self.valuable)
+            if self.valuable:
+                self.valuable_badge.set_tooltip_text(
+                    f"Worth at least {money(self.window.settings.valuable)} "
+                    "(set in the preferences)")
+        if not refresh_only:
+            self.window.show_total()
+        return False
+
     def show_quantity(self, visible: bool):
         for widget in getattr(self, "quantity_widgets", []):
             widget.set_visible(visible)
@@ -180,7 +233,28 @@ class CardRow(Adw.PreferencesRow):
 
     def collection_card(self) -> collection.Card | None:
         quantity = int(self.quantity.get_value()) if hasattr(self, "quantity") else 1
-        return self.result.collection_card(quantity, self.saved_path)
+        return self.result.collection_card(quantity, self.saved_path, self.back_path)
+
+    @property
+    def back_image(self) -> np.ndarray | None:
+        """The back as it will be saved: like the front (colours, corners)."""
+        if self.back is None:
+            return None
+        return self.back.enhanced(self.strength, self.window.settings.round_corners)
+
+    def set_back(self, back: pipeline.CardResult):
+        self.back, self.back_path = back, None
+        self.back_picture.set_visible(True)
+        self.update_picture()
+
+    def save_back(self) -> Path | None:
+        """Save the back next to the saved front, as <front>_back."""
+        if self.back is None or not self.saved_path:
+            return None
+        self.back_path = pipeline.save_card(
+            self.back_image, self.saved_path.parent, f"{self.saved_path.stem}_back",
+            None, self.window.settings.image_format)
+        return self.back_path
 
     def update_owned(self, quantities: dict):
         """Show how many of this card the collection already holds."""
@@ -198,6 +272,7 @@ class CardRow(Adw.PreferencesRow):
         self.apply_name_format()
         self.set_saved(None)
         self.update_owned(self.window.owned.get(self.result.game.id, {}))
+        self.window.look_up_price(self)  # it may be another printing's
         logger.info("Rarity changed by the user: %s -> %s", info.code, info.rarity)
 
     def apply_name_format(self):
@@ -214,6 +289,8 @@ class CardRow(Adw.PreferencesRow):
 
     def update_picture(self):
         self.picture.set_paintable(to_texture(self.image, THUMB_HEIGHT * 2))
+        if self.back is not None:
+            self.back_picture.set_paintable(to_texture(self.back_image, THUMB_HEIGHT * 2))
 
     def set_status(self, text: str, warning: bool = False):
         self.status.set_text(text)
@@ -226,6 +303,8 @@ class CardRow(Adw.PreferencesRow):
 
     def on_rotate(self, *_):
         self.result.rotate()
+        if self.back is not None:
+            self.back.rotate()
         self.update_picture()
         self.set_saved(None)
         logger.info("Card rotated by the user: %s", self.stem)
@@ -241,18 +320,27 @@ class Window(Adw.ApplicationWindow):
         self.rows: list[CardRow] = []
         self.owned: dict[str, dict] = {}  # game id -> collection quantities by card
         self._retry_game = None
+        self._price_rows: list[CardRow] = []  # waiting for their price
+        self._pricing = False  # a thread is looking prices up
+        self._price_lock = threading.Lock()
         self.busy = False
+        self.scans = 0  # scans read this session: backs pair with the last one
 
         self._add_actions()
         self.stack = Adw.ViewStack()
         header = Adw.HeaderBar(title_widget=Adw.ViewSwitcher(
             stack=self.stack, policy=Adw.ViewSwitcherPolicy.WIDE))
         self.scan_buttons = Gtk.Box(spacing=6)
-        self.scan_buttons.append(Gtk.Button(label="Scan", action_name="win.scan",
-                                            css_classes=["suggested-action"]))
         self.scan_buttons.append(Gtk.Button(icon_name="document-open-symbolic",
                                             action_name="win.open",
                                             tooltip_text="Open scanned images…"))
+        backs = Gio.Menu()
+        backs.append("Scan Backs", "win.scan-backs")
+        backs.append("Open Scan of Backs…", "win.open-backs")
+        self.scan_buttons.append(Gtk.MenuButton(
+            label="Backs", menu_model=backs,
+            tooltip_text="Turn the cards over where they lie, then scan their backs: "
+                         "each is saved with its front (for selling)"))
         header.pack_start(self.scan_buttons)
         menu = Gio.Menu()
         section = Gio.Menu()
@@ -278,6 +366,10 @@ class Window(Adw.ApplicationWindow):
         self.placeholder.add_prefix(Gtk.Image(icon_name="scanner-symbolic", pixel_size=32))
         self.cards_group.add(self.placeholder)
         buttons = Gtk.Box(spacing=6, valign=Gtk.Align.CENTER, margin_start=12)
+        buttons.append(Gtk.Button(
+            child=Adw.ButtonContent(icon_name="scanner-symbolic", label="Scan"),
+            action_name="win.scan", css_classes=["suggested-action", "scan-button"],
+            tooltip_text="Scan the cards on the glass", margin_end=6))
         buttons.append(Gtk.Button(label="Clear", action_name="win.clear"))
         buttons.append(Gtk.Button(label="Save All", action_name="win.save",
                                   css_classes=["suggested-action"]))
@@ -285,6 +377,10 @@ class Window(Adw.ApplicationWindow):
         page.add(self.cards_group)
 
         binder.install_css(self.get_display())
+        # Run from the source tree, the app's own icons are not installed.
+        icons = Path(__file__).resolve().parent.parent / "data" / "icons"
+        if icons.is_dir():
+            Gtk.IconTheme.get_for_display(self.get_display()).add_search_path(str(icons))
         css = Gtk.CssProvider()
         css.load_from_string(scanview.CSS)
         Gtk.StyleContext.add_provider_for_display(self.get_display(), css,
@@ -302,9 +398,11 @@ class Window(Adw.ApplicationWindow):
         scan_page.append(self.scan_view)
         scan_page.append(page)
         self.binder = binder.BinderView(self)
+        self.sell = sellview.SellView(self)
         self.stack.add_titled_with_icon(scan_page, "scan", "Scan", "scanner-symbolic")
         self.stack.add_titled_with_icon(self.binder, "cards", "Cards",
                                         "view-grid-symbolic")
+        self.stack.add_titled_with_icon(self.sell, "sell", "Sell", sellview.ICON)
         self.stack.connect("notify::visible-child-name", self.on_tab_changed)
         self.binder.select_game(self.game)
         self.toasts = Adw.ToastOverlay(child=self.stack)
@@ -344,6 +442,8 @@ class Window(Adw.ApplicationWindow):
 
     def _add_actions(self):
         for name, callback in (("scan", self.on_scan), ("open", self.on_open),
+                               ("scan-backs", self.on_scan_backs),
+                               ("open-backs", self.on_open_backs),
                                ("save", self.on_save_all), ("open-folder", self.on_open_folder),
                                ("clear", self.on_clear),
                                ("open-collection", self.on_open_collection),
@@ -379,6 +479,17 @@ class Window(Adw.ApplicationWindow):
         )
         self.prices_row.connect("notify::active", self.on_prices_changed)
         group.add(self.prices_row)
+        self.valuable_row = Adw.SpinRow(
+            title="Mark Valuable Cards",
+            subtitle="On the Scan tab, cards worth at least this much (€) are marked "
+                     "“Valuable”; 0 marks none",
+            digits=2, adjustment=Gtk.Adjustment(lower=0, upper=10000, step_increment=0.5,
+                                                page_increment=5,
+                                                value=self.settings.valuable))
+        self.valuable_row.connect("notify::value", self.on_valuable_changed)
+        self.prices_row.bind_property("active", self.valuable_row, "sensitive",
+                                      GObject.BindingFlags.SYNC_CREATE)
+        group.add(self.valuable_row)
         self.set_lists_row = Adw.SwitchRow(
             title="Set Lists",
             subtitle="Fetch every card of your sets for the Cards tab: missing cards, "
@@ -419,6 +530,13 @@ class Window(Adw.ApplicationWindow):
         self.settings.prices = self.prices_row.get_active()
         self.settings.save()
         self.binder.online_changed()
+
+    def on_valuable_changed(self, *_):
+        self.settings.valuable = round(self.valuable_row.get_value(), 2)
+        self.settings.save()
+        for row in self.rows:
+            row.show_price(row.price, refresh_only=True)
+        self.show_total()
 
     def on_set_lists_changed(self, *_):
         self.settings.set_lists = self.set_lists_row.get_active()
@@ -699,6 +817,9 @@ class Window(Adw.ApplicationWindow):
     def _update_actions(self):
         has_scanner = bool(self.scanners)
         self.lookup_action("scan").set_enabled(not self.busy and has_scanner)
+        fronts = bool(self.scan_rows())
+        self.lookup_action("scan-backs").set_enabled(not self.busy and has_scanner and fronts)
+        self.lookup_action("open-backs").set_enabled(not self.busy and fronts)
         self.lookup_action("open").set_enabled(not self.busy)
         self.lookup_action("save").set_enabled(not self.busy and bool(self.rows))
         self.lookup_action("clear").set_enabled(not self.busy and bool(self.rows))
@@ -763,8 +884,10 @@ class Window(Adw.ApplicationWindow):
     def on_tab_changed(self, *_):
         tab = self.stack.get_visible_child_name()
         self.scan_buttons.set_visible(tab == "scan")
-        if tab == "cards":
+        if tab in ("cards", "sell"):
             self.binder.reload()
+        if tab == "sell":
+            self.sell.refresh()
 
     @property
     def enhance_strength(self) -> float:
@@ -860,6 +983,148 @@ class Window(Adw.ApplicationWindow):
         self.scan_view.start_scan()
         self.run_in_thread(work, self._process_images)
 
+    # --- backs ------------------------------------------------------------
+
+    def scan_rows(self) -> list[CardRow]:
+        """The cards of the last scan, which a scan of backs pairs with."""
+        rows = [row for row in self.rows if row.result.corners is not None]
+        last = max((row.result.scan for row in rows), default=0)
+        return [row for row in rows if row.result.scan == last]
+
+    def on_scan_backs(self, *_):
+        index = self.scanner_row.get_selected()
+        if not 0 <= index < len(self.scanners):
+            return
+        name, dpi = self.scanners[index].name, self.settings.dpi
+
+        def progress(state):
+            GLib.idle_add(self.scan_view.show_progress, state)
+
+        self.set_busy(True, "Scanning backs…")
+        self.scan_view.start_scan()
+        self.run_in_thread(lambda: scanner.scan(name, dpi, progress), self._process_backs)
+
+    def on_open_backs(self, *_):
+        filters = Gio.ListStore.new(Gtk.FileFilter)
+        image_filter = Gtk.FileFilter(name="Images")
+        for mime in ("image/png", "image/jpeg", "image/tiff", "image/bmp"):
+            image_filter.add_mime_type(mime)
+        filters.append(image_filter)
+        dialog = Gtk.FileDialog(title="Open the Scan of the Backs", filters=filters)
+
+        def chosen(dialog, task):
+            try:
+                path = dialog.open_finish(task).get_path()
+            except GLib.Error:
+                return  # cancelled
+
+            def load():
+                image = cv2.imdecode(np.fromfile(path, dtype=np.uint8), cv2.IMREAD_COLOR)
+                if image is None:
+                    raise ValueError(f"Cannot read {Path(path).name}")
+                return image
+
+            self.set_busy(True, "Loading…")
+            self.run_in_thread(load, self._process_backs)
+
+        dialog.open(self, None, chosen)
+
+    def _process_backs(self, image, error):
+        if error:
+            self.set_busy(False)
+            self.toast(str(error))
+            return
+        rows = self.scan_rows()
+        fronts = [row.result.corners for row in rows]
+        strength_of = {id(row): row.strength for row in rows}
+        rounded = self.settings.round_corners
+        game = rows[0].result.game if rows else self.game
+        self.title.set_label("Looking for cards…")
+        self.scan_view.show_image(image, "Looking for the backs…")
+
+        def work():
+            found = find_cards(image, game.aspect)
+            outlines = [card.corners for card in found.cards]
+            GLib.idle_add(self.scan_view.show_cards, outlines, (image.shape[1], image.shape[0]))
+            pairs = pipeline.match_backs(fronts, outlines, image.shape[1])
+            backs = {}
+            for front, back in pairs.items():
+                row = rows[front]
+                result = pipeline.CardResult(image=found.cards[back].image, game=game)
+                if row.result.turned:  # upside down there, so is its back
+                    result.rotate()
+                result.enhanced(strength_of[id(row)], rounded)  # here, not in the UI
+                backs[back] = (row, result)
+            return backs, len(found.cards)
+
+        def done(result, error):
+            self.set_busy(False)
+            if error:
+                self.toast(f"Error: {error}")
+                return
+            backs, count = result
+            for index in range(count):
+                if index in backs:
+                    row = backs[index][0]
+                    self.scan_view.card_done(index + 1, f"Back of {row.result.info.name}"
+                                             if row.result.info else "Back", True, row)
+                else:
+                    self.scan_view.card_done(index + 1, "No card was here on the last scan",
+                                             False)
+            for row, back in backs.values():
+                row.set_back(back)
+            self._backs_found([row for row, _ in backs.values()], len(rows), count)
+
+        self.run_in_thread(work, done)
+
+    def _backs_found(self, rows: list[CardRow], fronts: int, backs: int):
+        """Save the backs of cards already saved, and link them in the collection."""
+        if not rows:
+            self.toast("No back lies where a card of the last scan was: turn each card "
+                       "over where it lies")
+            return
+        saved = []
+        for row in rows:
+            try:
+                if row.save_back():
+                    saved.append(row)
+            except OSError as err:
+                logger.error("Saving the back of %s failed: %s", row.stem, err)
+        text = f"{len(rows)} back(s) found"
+        if len(rows) < fronts:
+            text += f" · {fronts - len(rows)} card(s) without back"
+        if backs > len(rows):
+            text += f" · {backs - len(rows)} back(s) without card"
+        if not saved:
+            text += ": saved with the cards"
+        self.toast(text)
+        self.link_backs([row for row in saved if row.collected])
+
+    def link_backs(self, rows: list[CardRow]):
+        """Note the saved backs of cards already in the collection there."""
+        changes: dict = {}
+        for row in rows:
+            card = row.collection_card()
+            if card and row.back_path:
+                changes.setdefault(row.result.game, []).append(
+                    (card, {"back": str(row.back_path)}))
+        if not changes:
+            return
+
+        def work():
+            for game, game_changes in changes.items():
+                collection.update(self.collection_path(game), game_changes)
+
+        def done(_result, error):
+            if isinstance(error, collection.Busy):
+                self.toast(f"{error}: the backs are not noted in it")
+            elif error:
+                self.toast(f"Could not note the backs in the collection: {error}")
+            else:
+                self.binder.reload(force=True)
+
+        self.run_in_thread(work, done)
+
     def on_open(self, *_):
         filters = Gio.ListStore.new(Gtk.FileFilter)
         image_filter = Gtk.FileFilter(name="Images")
@@ -926,7 +1191,13 @@ class Window(Adw.ApplicationWindow):
                 def detected(outlines, size=size):
                     GLib.idle_add(self.scan_view.show_cards, outlines, size)
 
-                scan = pipeline.process(image, game, progress, detected)
+                self.scans += 1
+
+                def numbered(index, total, result, scan=self.scans):
+                    result.scan = scan
+                    progress(index, total, result)
+
+                scan = pipeline.process(image, game, numbered, detected)
                 warnings += scan.warnings
                 count += len(scan.cards)
             return count, warnings
@@ -957,11 +1228,67 @@ class Window(Adw.ApplicationWindow):
         self.rows.append(row)
         self.cards_group.add(row)
         self._update_actions()
+        self.look_up_price(row)
+        self.show_total()
 
     def remove_card(self, row: CardRow):
         self.rows.remove(row)
         self.cards_group.remove(row)
         self._update_actions()
+        self.show_total()
+
+    # --- prices ---------------------------------------------------------
+
+    def look_up_price(self, row: CardRow):
+        """Show the card's market price once looked up, one card after the other."""
+        if not row.price_label:
+            return
+        if self.settings.offline:
+            row.show_price(None, "Offline mode: no prices are looked up")
+            return
+        row.price_label.set_label("…")
+        with self._price_lock:
+            if row not in self._price_rows:
+                self._price_rows.append(row)
+            if self._pricing:
+                return
+            self._pricing = True
+
+        def work():
+            while True:
+                with self._price_lock:
+                    if not self._price_rows:
+                        self._pricing = False
+                        return
+                    row = self._price_rows.pop(0)
+                try:
+                    price, error = row.result.game.price(row.result.info), ""
+                except OSError as err:
+                    price, error = None, f"The price could not be looked up: {err}"
+                GLib.idle_add(row.show_price, price, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_total(self) -> bool:
+        """The cards' count and worth above the list."""
+        rows = [row for row in self.rows if row.result.info]
+        if not rows:
+            self.cards_group.set_description(None)
+            return False
+        copies = sum(int(row.quantity.get_value()) if hasattr(row, "quantity") else 1
+                     for row in rows)
+        text = f"{copies} card{'s' if copies != 1 else ''}"
+        priced = [row for row in rows if row.price]
+        if priced:
+            worth = sum(row.price.value * int(row.quantity.get_value()) for row in priced)
+            text += f" · {money(worth)}"
+            if len(priced) < len(rows) and not self._price_rows:
+                text += f" ({len(rows) - len(priced)} without price)"
+            valuable = sum(1 for row in priced if row.valuable)
+            if valuable:
+                text += f" · ★ {valuable} valuable"
+        self.cards_group.set_description(text)
+        return False
 
     def on_clear(self, *_):
         for row in list(self.rows):
@@ -1005,6 +1332,7 @@ class Window(Adw.ApplicationWindow):
                 row.set_saved(pipeline.save_card(row.image, folder, row.stem,
                                                  row.png_info(),
                                                  self.settings.image_format))
+                row.save_back()
                 saved += 1
             except OSError as err:
                 logger.error("Saving %s failed: %s", row.stem, err)
@@ -1032,8 +1360,8 @@ class Window(Adw.ApplicationWindow):
             by_game: dict = {}
             for row, card in entries:
                 game = row.result.game
-                price = None
-                if self.settings.prices and not self.settings.offline:
+                price = row.price  # looked up when it was scanned
+                if not price and self.settings.prices and not self.settings.offline:
                     try:
                         price = game.price(row.result.info)
                     except OSError as err:

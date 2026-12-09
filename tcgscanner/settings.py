@@ -70,11 +70,16 @@ class Settings:
     check_updates: bool = True
     # Online: prices and set lists can be turned off; offline sends nothing at all.
     prices: bool = True
+    valuable: float = 1.0  # € from which the Scan tab marks a card (0: never)
     set_lists: bool = True  # Cards tab: missing cards, progress and the star
     offline: bool = False
     # Trade list export: offer doubles, and the missing cards as wants.
     trade_doubles: bool = True
     trade_wants: bool = True
+    # Sell tab: which cards are offered, copies kept of each, the lowest price.
+    sell_which: str = "doubles"
+    sell_keep: int = 1
+    sell_min_price: float = 0.5
     last_update_check: float = 0.0
     enhance: int = 0  # index into enhance.LEVELS
 

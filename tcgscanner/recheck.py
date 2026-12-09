@@ -10,6 +10,7 @@ name and the card information inside it (see pngmeta).
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
@@ -19,7 +20,7 @@ import numpy as np
 
 from . import collection, pipeline, pngmeta
 from .games import http
-from .games.base import CardGame, CardInfo
+from .games.base import CardGame, CardInfo, name_similarity, number_key
 
 logger = logging.getLogger(__name__)
 
@@ -29,64 +30,103 @@ class Change:
     card: collection.Card  # as in the collection
     new: collection.Card  # what the image shows
     name_only: bool = False  # recognised by its name: the printing may be another
-
-
-def read_image(path: str | Path) -> np.ndarray | None:
-    """A saved card image as BGR; None if it cannot be read."""
-    try:
-        data = np.fromfile(str(path), dtype=np.uint8)  # non-ASCII paths, unlike imread
-    except OSError:
-        return None
-    if not data.size:
-        return None
-    image = cv2.imdecode(data, cv2.IMREAD_UNCHANGED)
-    if image is None:
-        return None
-    if image.ndim == 2:
-        return cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)
-    if image.shape[2] == 4:  # rounded corners: put them on white, like the scanner lid
-        alpha = image[..., 3:].astype(np.float32) / 255
-        return (image[..., :3] * alpha + 255 * (1 - alpha)).round().astype(np.uint8)
-    return image
+    scan: bytes = b""  # the saved image, small (PNG)
+    picture: bytes = b""  # the new card's official picture, if there is one (see add_pictures)
 
 
 def check(game: CardGame, cards: list[collection.Card],
           progress: Callable[[int, int], None] | None = None,
-          cancelled: Callable[[], bool] | None = None) -> tuple[list[Change], int]:
+          cancelled: Callable[[], bool] | None = None,
+          collection_cards: list[collection.Card] | None = None) -> tuple[list[Change], int]:
     """Read the saved images of `cards` again. Returns the cards now
     recognised as other cards, and how many could not be checked (no image,
-    nothing recognised). Raises OSError (http.Offline in offline mode)
-    when the card database cannot be asked."""
+    nothing recognised). The codes of `collection_cards` (default: `cards`)
+    tell which sets a card recognised by its name is likely from. Raises
+    OSError (http.Offline in offline mode) when the card database cannot be
+    asked."""
     changes, unchecked = [], 0
     for number, card in enumerate(cards, start=1):
         if cancelled and cancelled():
             break
         if progress:
             progress(number, len(cards))
-        image = read_image(card.image) if card.image else None
+        image = pipeline.read_image(card.image) if card.image else None
         if image is None:
             unchecked += 1
             continue
-        result = pipeline.identify(game, image, number)
+        # Saved images are upright: read upside down, a card's text gives
+        # chance matches.
+        result = pipeline.identify(game, image, number, upright=True)
         if result.message.startswith("Offline mode"):
             raise http.Offline("offline mode")
         if result.message.startswith("Card database not reachable"):
             raise OSError("the card database is not reachable")
+        if not result.info and _same_name(game, image, card):
+            continue  # code not readable, but the name says it is the card saved
         if not result.info:
-            # The other cards of the collection tell which sets it holds; not
-            # this card's own code, which may be the wrong one.
-            hints = list(dict.fromkeys(other.code for other in cards
-                                       if other is not card and other.code))
-            pipeline.identify_by_name(result, hints)
+            pipeline.identify_by_name(result, _hints(card, collection_cards or cards),
+                                      upright=True)
         if not result.info:
             unchecked += 1
             continue
         if result.info.code.upper() == card.code.upper():
             continue
-        changes.append(Change(card, _new_card(game, card, result.info), result.name_only))
+        changes.append(Change(card, _new_card(game, card, result.info), result.name_only,
+                              _thumbnail(image)))
         logger.info("%s (%s) is %s (%s)", card.code, card.name, result.info.code,
                     result.info.name)
     return changes, unchecked
+
+
+SAME_NAME = 0.72  # similarity of the name read to the card's own: it is that card
+
+
+def _same_name(game: CardGame, image: np.ndarray, card: collection.Card) -> bool:
+    read_name = getattr(game, "read_name", None)
+    if not read_name:
+        return False
+    read = read_name(image)
+    score = max(name_similarity(read, name) for name in (card.name, card.english))
+    logger.debug("%s: name read %r (%.2f)", card.code, read, score)
+    return score >= SAME_NAME
+
+
+def _hints(card: collection.Card, cards: list[collection.Card]) -> list[str]:
+    """Codes pointing to the sets a card is likely from: its own, then the
+    collection's, the most common sets first."""
+    sets = Counter(other.code.rsplit("-", 1)[0] for other in cards if "-" in other.code)
+    codes = sorted(dict.fromkeys(other.code for other in cards if other.code and other is not card),
+                   key=lambda code: -sets[code.rsplit("-", 1)[0]])
+    return list(dict.fromkeys([card.code, *codes]))
+
+
+PREVIEW_HEIGHT = 720  # px: shown up to 360 px high, sharp on HiDPI screens
+
+
+def _thumbnail(image: np.ndarray) -> bytes:
+    height, width = image.shape[:2]
+    if height > PREVIEW_HEIGHT:
+        image = cv2.resize(image, (round(width * PREVIEW_HEIGHT / height), PREVIEW_HEIGHT),
+                           interpolation=cv2.INTER_AREA)
+    ok, data = cv2.imencode(".png", image)
+    return data.tobytes() if ok else b""
+
+
+def add_pictures(game: CardGame, changes: list[Change]) -> None:
+    """Fetch an official picture of each new card, to compare with the scan."""
+    for change in changes:
+        info = info_of(change.new)
+        try:
+            url = game.picture_url(info)
+            number = number_key(game.number(info.code))
+            if not url and number:
+                entries = game.set_list(info.code, info.language, info.card_id, info.set_name)
+                url = next((entry.image for entry in entries
+                            if number_key(entry.number) == number and entry.image), "")
+            if url.startswith("https://"):
+                change.picture = http.get_bytes(url) or b""
+        except OSError as err:
+            logger.info("No picture of %s: %s", info.code, err)
 
 
 def _new_card(game: CardGame, card: collection.Card, info: CardInfo) -> collection.Card:

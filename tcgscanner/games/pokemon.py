@@ -125,6 +125,7 @@ class Pokemon(CardGame):
     display_name = "Pokémon"
     card_size_mm = (63.0, 88.0)
     corner_radius_mm = 3.2  # 1/8 inch
+    border_mm = (1.6, 4.0)
     rarities = RARITIES
     variants = ["Normal", "Holo", "Reverse Holo"]
 
