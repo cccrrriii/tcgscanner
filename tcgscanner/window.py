@@ -7,7 +7,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 import logging
 import time
@@ -190,20 +190,37 @@ class CardRow(Adw.PreferencesRow):
         self._option_label("Price", 3)
         self.price_label = Gtk.Label(xalign=0, css_classes=["heading", "numeric"],
                                      label="…", tooltip_text="Looking up the price…")
-        self.options.attach(self.price_label, 1, 3, 1, 1)
+        self.valuable_badge = Gtk.Label(label="★ Valuable", visible=False,
+                                        css_classes=["valuable-badge", "caption"],
+                                        valign=Gtk.Align.CENTER)
+        box = Gtk.Box(spacing=8)
+        box.append(self.price_label)
+        box.append(self.valuable_badge)
+        self.options.attach(box, 1, 3, 1, 1)
         self.quantity.connect("value-changed", lambda *_: self.window.show_total())
 
-    def show_price(self, price, error: str = "") -> bool:
+    @property
+    def valuable(self) -> bool:
+        limit = self.window.settings.valuable
+        return bool(self.price and limit > 0 and self.price.value >= limit)
+
+    def show_price(self, price, error: str = "", refresh_only: bool = False) -> bool:
         self.price = price
         if self.price_label:
             if price:
                 self.price_label.set_label(money(price.value))
                 self.price_label.set_tooltip_text(
                     f"Each, from {price.source} ({price.date})")
-            else:
+            elif not refresh_only:
                 self.price_label.set_label("–")
                 self.price_label.set_tooltip_text(error or "No price known for this card")
-        self.window.show_total()
+            self.valuable_badge.set_visible(self.valuable)
+            if self.valuable:
+                self.valuable_badge.set_tooltip_text(
+                    f"Worth at least {money(self.window.settings.valuable)} "
+                    "(set in the preferences)")
+        if not refresh_only:
+            self.window.show_total()
         return False
 
     def show_quantity(self, visible: bool):
@@ -462,6 +479,17 @@ class Window(Adw.ApplicationWindow):
         )
         self.prices_row.connect("notify::active", self.on_prices_changed)
         group.add(self.prices_row)
+        self.valuable_row = Adw.SpinRow(
+            title="Mark Valuable Cards",
+            subtitle="On the Scan tab, cards worth at least this much (€) are marked "
+                     "“Valuable”; 0 marks none",
+            digits=2, adjustment=Gtk.Adjustment(lower=0, upper=10000, step_increment=0.5,
+                                                page_increment=5,
+                                                value=self.settings.valuable))
+        self.valuable_row.connect("notify::value", self.on_valuable_changed)
+        self.prices_row.bind_property("active", self.valuable_row, "sensitive",
+                                      GObject.BindingFlags.SYNC_CREATE)
+        group.add(self.valuable_row)
         self.set_lists_row = Adw.SwitchRow(
             title="Set Lists",
             subtitle="Fetch every card of your sets for the Cards tab: missing cards, "
@@ -502,6 +530,13 @@ class Window(Adw.ApplicationWindow):
         self.settings.prices = self.prices_row.get_active()
         self.settings.save()
         self.binder.online_changed()
+
+    def on_valuable_changed(self, *_):
+        self.settings.valuable = round(self.valuable_row.get_value(), 2)
+        self.settings.save()
+        for row in self.rows:
+            row.show_price(row.price, refresh_only=True)
+        self.show_total()
 
     def on_set_lists_changed(self, *_):
         self.settings.set_lists = self.set_lists_row.get_active()
@@ -1249,6 +1284,9 @@ class Window(Adw.ApplicationWindow):
             text += f" · {money(worth)}"
             if len(priced) < len(rows) and not self._price_rows:
                 text += f" ({len(rows) - len(priced)} without price)"
+            valuable = sum(1 for row in priced if row.valuable)
+            if valuable:
+                text += f" · ★ {valuable} valuable"
         self.cards_group.set_description(text)
         return False
 

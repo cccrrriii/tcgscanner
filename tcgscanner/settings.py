@@ -70,6 +70,7 @@ class Settings:
     check_updates: bool = True
     # Online: prices and set lists can be turned off; offline sends nothing at all.
     prices: bool = True
+    valuable: float = 1.0  # € from which the Scan tab marks a card (0: never)
     set_lists: bool = True  # Cards tab: missing cards, progress and the star
     offline: bool = False
     # Trade list export: offer doubles, and the missing cards as wants.

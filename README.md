@@ -40,7 +40,9 @@ selling.
   check on the scan.
 - Shows each recognised card's **Cardmarket price** right away, and above the list
   the number of cards and what they are worth together (with Prices on in the
-  preferences; Yu-Gi-Oh! prices are the lowest of all printings).
+  preferences; Yu-Gi-Oh! prices are the lowest of all printings). Cards worth at least
+  the value you choose in the preferences (**Mark Valuable Cards**, 1 € to start with)
+  are marked **★ Valuable**, so they don't end up in the bulk box.
 - Knows when one set number was printed in several rarities (e.g. Ultra Rare and
   Collector's Rare) and lets you pick the right one per card.
 
