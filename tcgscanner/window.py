@@ -15,6 +15,7 @@ import time
 from .detect import find_cards
 from . import (APP_NAME, binder, collection, enhance, ocr, pipeline, pngmeta, scanner, scanview,
                sellview, updates)
+from .binder import money
 from .games import GAMES, http
 from .games.base import FILENAME_PARTS
 from .settings import Settings, base_folder, game_folder
@@ -56,6 +57,8 @@ class CardRow(Adw.PreferencesRow):
         self.strength = window.enhance_strength
         self.back: pipeline.CardResult | None = None  # the scan of the card's back
         self.back_path: Path | None = None
+        self.price = None  # games.base.Price, once looked up
+        self.price_label: Gtk.Label | None = None
 
         box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         self.picture = Gtk.Picture(can_shrink=True, content_fit=Gtk.ContentFit.CONTAIN)
@@ -93,6 +96,7 @@ class CardRow(Adw.PreferencesRow):
         if result.info and result.game:
             self._add_rarity_menu(info, result)
             self._add_quantity()
+            self._add_price()
         box.append(info)
 
         buttons = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
@@ -180,6 +184,28 @@ class CardRow(Adw.PreferencesRow):
         self.quantity_widgets = [self.options.get_child_at(0, 2), box]
         self.show_quantity(self.window.settings.add_to_collection)
 
+    def _add_price(self):
+        if not self.window.settings.prices:
+            return
+        self._option_label("Price", 3)
+        self.price_label = Gtk.Label(xalign=0, css_classes=["heading", "numeric"],
+                                     label="…", tooltip_text="Looking up the price…")
+        self.options.attach(self.price_label, 1, 3, 1, 1)
+        self.quantity.connect("value-changed", lambda *_: self.window.show_total())
+
+    def show_price(self, price, error: str = "") -> bool:
+        self.price = price
+        if self.price_label:
+            if price:
+                self.price_label.set_label(money(price.value))
+                self.price_label.set_tooltip_text(
+                    f"Each, from {price.source} ({price.date})")
+            else:
+                self.price_label.set_label("–")
+                self.price_label.set_tooltip_text(error or "No price known for this card")
+        self.window.show_total()
+        return False
+
     def show_quantity(self, visible: bool):
         for widget in getattr(self, "quantity_widgets", []):
             widget.set_visible(visible)
@@ -229,6 +255,7 @@ class CardRow(Adw.PreferencesRow):
         self.apply_name_format()
         self.set_saved(None)
         self.update_owned(self.window.owned.get(self.result.game.id, {}))
+        self.window.look_up_price(self)  # it may be another printing's
         logger.info("Rarity changed by the user: %s -> %s", info.code, info.rarity)
 
     def apply_name_format(self):
@@ -276,6 +303,9 @@ class Window(Adw.ApplicationWindow):
         self.rows: list[CardRow] = []
         self.owned: dict[str, dict] = {}  # game id -> collection quantities by card
         self._retry_game = None
+        self._price_rows: list[CardRow] = []  # waiting for their price
+        self._pricing = False  # a thread is looking prices up
+        self._price_lock = threading.Lock()
         self.busy = False
         self.scans = 0  # scans read this session: backs pair with the last one
 
@@ -1163,11 +1193,64 @@ class Window(Adw.ApplicationWindow):
         self.rows.append(row)
         self.cards_group.add(row)
         self._update_actions()
+        self.look_up_price(row)
+        self.show_total()
 
     def remove_card(self, row: CardRow):
         self.rows.remove(row)
         self.cards_group.remove(row)
         self._update_actions()
+        self.show_total()
+
+    # --- prices ---------------------------------------------------------
+
+    def look_up_price(self, row: CardRow):
+        """Show the card's market price once looked up, one card after the other."""
+        if not row.price_label:
+            return
+        if self.settings.offline:
+            row.show_price(None, "Offline mode: no prices are looked up")
+            return
+        row.price_label.set_label("…")
+        with self._price_lock:
+            if row not in self._price_rows:
+                self._price_rows.append(row)
+            if self._pricing:
+                return
+            self._pricing = True
+
+        def work():
+            while True:
+                with self._price_lock:
+                    if not self._price_rows:
+                        self._pricing = False
+                        return
+                    row = self._price_rows.pop(0)
+                try:
+                    price, error = row.result.game.price(row.result.info), ""
+                except OSError as err:
+                    price, error = None, f"The price could not be looked up: {err}"
+                GLib.idle_add(row.show_price, price, error)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def show_total(self) -> bool:
+        """The cards' count and worth above the list."""
+        rows = [row for row in self.rows if row.result.info]
+        if not rows:
+            self.cards_group.set_description(None)
+            return False
+        copies = sum(int(row.quantity.get_value()) if hasattr(row, "quantity") else 1
+                     for row in rows)
+        text = f"{copies} card{'s' if copies != 1 else ''}"
+        priced = [row for row in rows if row.price]
+        if priced:
+            worth = sum(row.price.value * int(row.quantity.get_value()) for row in priced)
+            text += f" · {money(worth)}"
+            if len(priced) < len(rows) and not self._price_rows:
+                text += f" ({len(rows) - len(priced)} without price)"
+        self.cards_group.set_description(text)
+        return False
 
     def on_clear(self, *_):
         for row in list(self.rows):
@@ -1239,8 +1322,8 @@ class Window(Adw.ApplicationWindow):
             by_game: dict = {}
             for row, card in entries:
                 game = row.result.game
-                price = None
-                if self.settings.prices and not self.settings.offline:
+                price = row.price  # looked up when it was scanned
+                if not price and self.settings.prices and not self.settings.offline:
                     try:
                         price = game.price(row.result.info)
                     except OSError as err:

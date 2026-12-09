@@ -38,6 +38,9 @@ selling.
   instead (read from the top of the card, gold and silver foil names too). The other
   cards on the scan tell which set it is most likely from; such cards are marked to
   check on the scan.
+- Shows each recognised card's **Cardmarket price** right away, and above the list
+  the number of cards and what they are worth together (with Prices on in the
+  preferences; Yu-Gi-Oh! prices are the lowest of all printings).
 - Knows when one set number was printed in several rarities (e.g. Ultra Rare and
   Collector's Rare) and lets you pick the right one per card.
 
