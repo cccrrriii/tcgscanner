@@ -19,18 +19,28 @@ logger = logging.getLogger(__name__)
 
 WHICH = [("Doubles", selling.DOUBLES), ("For Trade", selling.FOR_TRADE),
          ("All Cards", selling.ALL)]
-THUMB = 84  # px high
-SLOT = 78  # px wide: a picture or the “Add Back” button
+PICTURE = 250  # px high: the card, as large as in the binder
+SLOT_WIDTH = 172  # px: a card PICTURE high
+BACK = 66  # px high: its back, in the corner
+TILE_WIDTH = 196
+CSS = """
+.sell-tile { background-color: alpha(white, 0.03); border-radius: 10px; padding: 10px;
+             box-shadow: inset 0 0 0 1px alpha(white, 0.06); }
+.sell-tile.unticked > overlay { opacity: 0.4; }
+.sell-back { box-shadow: 0 1px 6px alpha(black, 0.8); border-radius: 3px; }
+.sell-check { background-color: alpha(black, 0.55); border-radius: 6px; padding: 2px; margin: 4px; }
+.sell-suggest { padding-left: 6px; padding-right: 6px; }
+"""
 ICON = "io.github.cccrrriii.tcgscanner-sell-symbolic"
 CONDITIONS = list(selling.CONDITIONS)
-PREVIEW = 360  # px high: the card with its wear circled
+PREVIEW = 300  # px high: the card with its wear circled
 
 
 class SellView(Gtk.Box):
     __gtype_name__ = "TcgSellView"
 
     def __init__(self, window):
-        super().__init__(orientation=Gtk.Orientation.VERTICAL)
+        super().__init__(orientation=Gtk.Orientation.VERTICAL, css_classes=["binder"])
         self.window = window
         self.offers: list[selling.Offer] = []
         self.unticked: set[tuple] = set()  # Card.key of the cards not to export
@@ -41,6 +51,10 @@ class SellView(Gtk.Box):
         self.suggest_buttons: dict[tuple[str, str], list[tuple[Gtk.MenuButton, object]]] = {}
         self.generation = 0  # of the rows: a check of older rows stops
         settings = window.settings
+        provider = Gtk.CssProvider()
+        provider.load_from_string(CSS)
+        Gtk.StyleContext.add_provider_for_display(
+            window.get_display(), provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
         bar = Gtk.Box(spacing=8, margin_top=12, margin_bottom=6, margin_start=16,
                       margin_end=16)
@@ -99,21 +113,22 @@ class SellView(Gtk.Box):
         bar.append(self.export_button)
         self.append(bar)
 
-        self.list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE,
-                                css_classes=["boxed-list"], valign=Gtk.Align.START)
+        self.grid = Gtk.FlowBox(selection_mode=Gtk.SelectionMode.NONE, homogeneous=True,
+                                column_spacing=14, row_spacing=14, valign=Gtk.Align.START,
+                                min_children_per_line=1, max_children_per_line=12)
         hint = Gtk.Label(
             wrap=True, xalign=0, css_classes=["dim-label", "caption"],
-            label="Prices are the market price, less for worn cards; a price you entered "
-                  "in a card's details is used as it is. Cardmarket shows your photo with "
-                  "the offer: add the back of each card for it (click “Add Back”). "
-                  "The condition next to it is suggested from the scan (white wear at "
-                  "corners and edges): click it to see why. Scratches, bends and dents "
-                  "do not show on a scan: check the card yourself.")
+            label="Prices are the market price, less for worn cards. Cardmarket shows your "
+                  "photo with the offer: add each card's back (+ on the card). “Scan: …” is "
+                  "the condition its scan suggests: click it to see why. Scratches, bends "
+                  "and dents do not show on a scan: check the card yourself.")
         column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12,
                          margin_top=6, margin_bottom=24, margin_start=16, margin_end=16)
         column.append(hint)
-        column.append(self.list)
-        scroll = Gtk.ScrolledWindow(child=Adw.Clamp(child=column, maximum_size=1100),
+        page = Gtk.Box(css_classes=["binder-page"])
+        page.append(self.grid)
+        column.append(page)
+        scroll = Gtk.ScrolledWindow(child=Adw.Clamp(child=column, maximum_size=1500),
                                     vexpand=True, hscrollbar_policy=Gtk.PolicyType.NEVER)
         self.empty = Adw.StatusPage(icon_name=ICON, vexpand=True, title="Nothing to Sell")
         self.stack = Gtk.Stack(vexpand=True)
@@ -144,11 +159,11 @@ class SellView(Gtk.Box):
             wanted = self.quantities.get(offer.card.key)
             if wanted:
                 offer.quantity = min(wanted, offer.quantity)
-        while row := self.list.get_row_at_index(0):
-            self.list.remove(row)
+        while child := self.grid.get_child_at_index(0):
+            self.grid.remove(child)
         self.suggest_buttons = {}
         for offer in self.offers:
-            self.list.append(self._row(offer))
+            self.grid.append(Gtk.FlowBoxChild(child=self._tile(offer), focusable=False))
         self._assess()
         self.heading.set_label(f"Sell {self.binder.game.display_name} Cards")
         if not self.offers:
@@ -186,101 +201,116 @@ class SellView(Gtk.Box):
 
     # --- rows ---------------------------------------------------------------------
 
-    def _row(self, offer: selling.Offer) -> Gtk.ListBoxRow:
+    def _tile(self, offer: selling.Offer) -> Gtk.Widget:
+        """A card as in the binder: its picture large, its back in the corner,
+        and below it what the offer needs."""
         card = offer.card
-        box = Gtk.Box(spacing=12, margin_top=8, margin_bottom=8, margin_start=12,
-                      margin_end=12)
-        check = Gtk.CheckButton(active=card.key not in self.unticked,
-                                valign=Gtk.Align.CENTER, tooltip_text="Export this card")
-        check.connect("toggled", self._on_ticked, card)
-        box.append(check)
-        box.append(self._picture(card.image, f"{card.name}: front", card))
+        tile = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                       css_classes=["sell-tile"], width_request=TILE_WIDTH)
+        if card.key in self.unticked:
+            tile.add_css_class("unticked")
+
+        overlay = Gtk.Overlay(halign=Gtk.Align.CENTER)
+        front = self._picture(card.image, PICTURE, SLOT_WIDTH)
+        front.set_tooltip_text(f"{card.name}: click for the details")
+        front.set_cursor_from_name("pointer")
+        click = Gtk.GestureClick()
+        click.connect("released", lambda *_: self.binder.show_details(card))
+        front.add_controller(click)
+        overlay.set_child(front)
+
+        check = Gtk.CheckButton(active=card.key not in self.unticked, halign=Gtk.Align.START,
+                                valign=Gtk.Align.START, css_classes=["sell-check"],
+                                tooltip_text="Export this card")
+        check.connect("toggled", self._on_ticked, card, tile)
+        overlay.add_overlay(check)
+
         if card.back:
-            back = self._picture(card.back, f"{card.name}: back (click to change)", card)
+            back = self._picture(card.back, BACK, None)
+            back.set_tooltip_text("The back: click to choose another")
+            back.add_css_class("sell-back")
+            back.set_cursor_from_name("pointer")
             click = Gtk.GestureClick()
             click.connect("released", lambda *_: self.choose_back(card))
             back.add_controller(click)
-            back.set_cursor_from_name("pointer")
-            box.append(back)
         else:
-            add = Gtk.Button(css_classes=["flat"], valign=Gtk.Align.CENTER,
-                             tooltip_text="Choose the scan of this card's back")
-            add.set_child(Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4))
-            add.get_child().append(Gtk.Image(icon_name="list-add-symbolic"))
-            add.get_child().append(Gtk.Label(label="Add Back", css_classes=["caption"]))
-            add.set_size_request(SLOT, THUMB)
-            add.connect("clicked", lambda *_: self.choose_back(card))
-            box.append(add)
+            back = Gtk.Button(icon_name="list-add-symbolic", css_classes=["osd", "circular"],
+                              tooltip_text="Add the scan of this card's back")
+            back.connect("clicked", lambda *_: self.choose_back(card))
+        back.set_halign(Gtk.Align.END)
+        back.set_valign(Gtk.Align.END)
+        back.set_margin_end(4)
+        back.set_margin_bottom(4)
+        overlay.add_overlay(back)
+        tile.append(overlay)
 
-        text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True,
-                       valign=Gtk.Align.CENTER)
-        text.append(Gtk.Label(label=card.name, xalign=0, css_classes=["heading"],
-                              ellipsize=Pango.EllipsizeMode.END))
+        tile.append(Gtk.Label(label=card.name, xalign=0, css_classes=["heading"],
+                              ellipsize=Pango.EllipsizeMode.END, tooltip_text=card.name,
+                              margin_top=2))
         details = " · ".join(part for part in (
+            card.code, card.rarity, card.language, "1st Ed." if card.edition else "") if part)
+        long_details = " · ".join(part for part in (
             card.code, card.set, card.rarity, card.language,
             "1st Edition" if card.edition else "") if part)
-        text.append(Gtk.Label(label=details, xalign=0, css_classes=["dim-label", "caption"],
-                              ellipsize=Pango.EllipsizeMode.END, tooltip_text=details))
-        box.append(text)
+        tile.append(Gtk.Label(label=details, xalign=0, css_classes=["dim-label", "caption"],
+                              ellipsize=Pango.EllipsizeMode.END, tooltip_text=long_details))
 
-        suggest = Gtk.MenuButton(css_classes=["flat"], valign=Gtk.Align.CENTER,
-                                 label="…", tooltip_text="Checking the scan…",
-                                 sensitive=False)
-        suggest.set_size_request(96, -1)
+        condition = Gtk.DropDown.new_from_strings(CONDITIONS)
+        condition.set_selected(CONDITIONS.index(offer.condition))
+        condition.set_hexpand(True)
+        condition.set_tooltip_text("Condition (saved with the card)")
+        condition.connect("notify::selected", self._on_condition, card)
+        suggest = Gtk.MenuButton(label="…", tooltip_text="Checking the scan…",
+                                 sensitive=False, css_classes=["flat", "sell-suggest"])
+        suggest.condition = condition
         key = (card.image, card.back)
         self.suggest_buttons.setdefault(key, []).append((suggest, card))
         if key in self.assessments:
             self._show_suggestion(suggest, card, self.assessments[key])
+        tile.append(condition)
 
-        condition = Gtk.DropDown.new_from_strings(CONDITIONS)
-        condition.set_selected(CONDITIONS.index(offer.condition))
-        condition.set_valign(Gtk.Align.CENTER)
-        condition.set_size_request(140, -1)  # the same width in every row
-        condition.set_tooltip_text("Condition (saved with the card)")
-        condition.connect("notify::selected", self._on_condition, card)
-        suggest.condition = condition
-        box.append(suggest)
-        box.append(condition)
+        price = Gtk.Label(xalign=1, hexpand=True, css_classes=["heading", "numeric"])
+        each = money(offer.price) if offer.price is not None else "no price"
+        price.set_label(each if offer.quantity == 1 or offer.price is None else f"{each} each")
+        price.set_tooltip_text(
+            f"Each; market price {money(card.price)}" if not card.own_price
+            else "Each: your own price for this card")
+        line = Gtk.Box(spacing=6)
+        line.append(suggest)
+        if offer.quantity > 1:
+            copies = Gtk.SpinButton.new_with_range(1, offer.quantity, 1)
+            copies.set_value(offer.quantity)
+            copies.set_tooltip_text(f"Copies to sell (of {offer.quantity} spare)")
 
-        copies = Gtk.SpinButton.new_with_range(1, max(1, offer.quantity), 1)
-        copies.set_value(offer.quantity)
-        copies.set_valign(Gtk.Align.CENTER)
-        copies.set_tooltip_text("Copies to sell")
-        copies.set_sensitive(offer.quantity > 1)
-        price = Gtk.Label(xalign=1, width_chars=9, css_classes=["numeric"],
-                          valign=Gtk.Align.CENTER)
+            def changed(spin):
+                offer.quantity = int(spin.get_value())
+                self.quantities[card.key] = offer.quantity
+                self._show_total()
 
-        def show_price(*_):
-            each = money(offer.price) if offer.price is not None else "no price"
-            price.set_label(each)
-            price.set_tooltip_text(
-                f"Each; market price {money(card.price)}" if not card.own_price
-                else "Each: your own price for this card")
+            copies.connect("value-changed", changed)
+            line.append(copies)
+            line.append(Gtk.Label(label="×", css_classes=["dim-label"]))
+        line.append(price)
+        tile.append(line)
+        return tile
 
-        def changed(spin):
-            offer.quantity = int(spin.get_value())
-            self.quantities[card.key] = offer.quantity
-            self._show_total()
-
-        copies.connect("value-changed", changed)
-        show_price()
-        box.append(copies)
-        box.append(price)
-        return Gtk.ListBoxRow(child=box, activatable=False)
-
-    def _picture(self, path: str, label: str, card) -> Gtk.Widget:
+    def _picture(self, path: str, height: int, width: int | None) -> Gtk.Widget:
         from .recheckui import CardPicture
 
-        frame = Gtk.Box(valign=Gtk.Align.CENTER, hexpand=False, tooltip_text=label)
-        frame.set_size_request(SLOT, THUMB)
+        frame = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
+        if width:  # room for the picture while it loads, or if it is missing
+            frame.set_size_request(width, height)
 
         def show(texture):
             if texture and not frame.get_first_child():
-                frame.append(CardPicture(texture, THUMB, hexpand=True,
+                frame.append(CardPicture(texture, height, hexpand=True,
                                          halign=Gtk.Align.CENTER))
 
-        texture = self.binder.textures.get(path, THUMB * 2, show) if path else None
+        texture = self.binder.textures.get(path, height * 2, show) if path else None
         show(texture)
+        if not path:
+            frame.append(Gtk.Label(label="No picture", css_classes=["dim-label"],
+                                   hexpand=True))
         return frame
 
     # --- condition suggestions ---------------------------------------------------------
@@ -308,6 +338,8 @@ class SellView(Gtk.Box):
         threading.Thread(target=work, daemon=True).start()
 
     def _assessed(self, key, assessment):
+        if key in self.assessments:
+            return False  # checked twice (the rows were rebuilt meanwhile): shown already
         self.assessments[key] = assessment
         for button, card in self.suggest_buttons.get(key, []):
             self._show_suggestion(button, card, assessment)
@@ -328,15 +360,21 @@ class SellView(Gtk.Box):
     def _suggestion_popover(self, button, card, assessment) -> Gtk.Popover:
         from .window import to_texture
 
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin_top=12,
-                      margin_bottom=12, margin_start=12, margin_end=12)
-        box.append(Gtk.Label(label=f"Suggested: {assessment.condition}", xalign=0,
-                             css_classes=["title-4"]))
-        pictures = Gtk.Box(spacing=12, halign=Gtk.Align.CENTER)
-        box.append(pictures)
+        # The pictures beside the words: a tall popover finds no room in the window.
+        outer = Gtk.Box(spacing=16, margin_top=12, margin_bottom=12, margin_start=12,
+                        margin_end=12)
         sides = [(card.image, assessment.front)]
         if assessment.back:
             sides.append((card.back, assessment.back))
+        pictures = Gtk.Box(spacing=8, valign=Gtk.Align.START)
+        # Their room from the start, so the popover keeps its size when they come.
+        width = round(PREVIEW / self.binder.game.aspect)
+        pictures.set_size_request(len(sides) * width + (len(sides) - 1) * 8, PREVIEW)
+        outer.append(pictures)
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
+        outer.append(box)
+        box.append(Gtk.Label(label=f"Suggested: {assessment.condition}", xalign=0,
+                             css_classes=["title-4"]))
 
         def load():
             images = []
@@ -356,15 +394,16 @@ class SellView(Gtk.Box):
                 self.window.run_in_thread(load, loaded)
 
         for line in assessment.findings():
-            box.append(Gtk.Label(label=line, xalign=0, wrap=True, max_width_chars=48))
+            box.append(Gtk.Label(label=line, xalign=0, wrap=True, max_width_chars=34,
+                                 width_chars=34))
         box.append(Gtk.Label(
             label="White wear is circled. Scratches, bends and dents do not show on a "
                   "scan: check them yourself.",
-            xalign=0, wrap=True, max_width_chars=48, css_classes=["dim-label", "caption"]))
+            xalign=0, wrap=True, max_width_chars=34, css_classes=["dim-label", "caption"]))
         use = Gtk.Button(label=f"Use {assessment.condition}", halign=Gtk.Align.END,
-                         css_classes=["suggested-action"])
+                         valign=Gtk.Align.END, vexpand=True, css_classes=["suggested-action"])
         box.append(use)
-        popover = Gtk.Popover(child=box)
+        popover = Gtk.Popover(child=outer)
         popover.connect("show", opened)
 
         def chosen(*_):
@@ -400,11 +439,13 @@ class SellView(Gtk.Box):
         settings.save()
         self.refresh()
 
-    def _on_ticked(self, check, card):
+    def _on_ticked(self, check, card, tile):
         if check.get_active():
             self.unticked.discard(card.key)
+            tile.remove_css_class("unticked")
         else:
             self.unticked.add(card.key)
+            tile.add_css_class("unticked")
         self._show_total()
 
     def _on_condition(self, dropdown, _pspec, card):

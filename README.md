@@ -143,7 +143,9 @@ check) is in the app menu (☰)
 
 **Sell tab**
 
-Getting cards ready to sell on Cardmarket, for the game chosen in the Cards tab:
+Getting cards ready to sell on Cardmarket, for the game chosen in the Cards tab. The
+cards are laid out as in the binder, each with its back in the corner; click a card for
+its details:
 
 - Show your **doubles** (every copy beyond the number you keep), the cards marked
   **For Trade**, or **all cards**, from a value you choose (e.g. 0,50 € each).
@@ -159,7 +161,7 @@ Getting cards ready to sell on Cardmarket, for the game chosen in the Cards tab:
   details is used as it is. Yu-Gi-Oh! prices are the lowest of all printings, so check
   rare printings on Cardmarket.
 - Backs scanned with **Backs → Scan Backs** on the Scan tab show up here; **Add Back**
-  picks one by hand. It is kept in the workbook's “Back Image” column.
+  (the + in the card's corner) picks one by hand. It is kept in the workbook's “Back Image” column.
 - **Export for Cardmarket** writes, into `Sell/<date>/` in the game's folder, a JPEG of
   each ticked card (front and back side by side on white, named
   `<set number>_<name>_<condition>.jpg`, e.g. `SDJ-G046_Waboku_EX.jpg`) and
