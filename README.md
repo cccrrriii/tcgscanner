@@ -345,7 +345,9 @@ printing by its own number with the name in that language and its rarities.
 Pokémon cards are looked up on [TCGdex](https://tcgdex.dev/). Since 2023 the set
 abbreviation (e.g. `OBF`) is printed next to the collector number; on older cards only
 the number and the set size are printed (`25/185`), so the card name read from the top
-of the card picks the set and the language.
+of the card picks the set (old Trainers have the name below the TRAINER band). The
+language is taken from common words in the card's text (English, German, French,
+Italian, Spanish), which also helps when the name reads the same in several languages.
 
 Answers are cached in `~/.cache/tcgscanner`.
 

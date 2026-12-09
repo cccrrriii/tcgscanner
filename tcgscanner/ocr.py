@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import shutil
 import subprocess
 
@@ -17,13 +18,37 @@ def available() -> bool:
     return TESSERACT is not None
 
 
+# One thread per Tesseract run: these images are small, and several runs at
+# once (the app reads cards in threads) with OpenMP threads each slow down to
+# a crawl as the threads wait on each other.
+ENVIRONMENT = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+
+
 def _prepare(image: np.ndarray, target_height: int, text: str) -> np.ndarray:
     """Binarise `image` to black text on white.
 
     text="dark" or "light" isolates thin strokes darker / lighter than their
-    surroundings (works on coloured card frames); text="any" uses a plain
+    surroundings (works on coloured card frames); text="ink" keeps what is
+    near black (bold print on a textured colour); text="any" uses a plain
     Otsu threshold.
     """
+    if text == "ink":
+        # Brightest channel: coloured backgrounds are bright in one, black ink in none.
+        value = (image.max(axis=2) if image.ndim == 3 else image).astype(np.float32)
+        low, middle = np.percentile(value, 5), np.median(value)
+        binary = np.where(value < low + 0.4 * (middle - low), 0, 255).astype(np.uint8)
+        scale = max(1.0, target_height / max(1, binary.shape[0]))
+        if scale > 1.0:
+            binary = cv2.resize(binary, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+            binary = np.where(binary < 128, 0, 255).astype(np.uint8)
+        # Specks of dark texture (grain, foil) confuse Tesseract: keep only
+        # blobs the size of a stroke or more.
+        count, labels, stats, _ = cv2.connectedComponentsWithStats(255 - binary, connectivity=8)
+        smallest = (binary.shape[0] * 0.08) ** 2
+        keep = np.zeros(count, bool)
+        keep[1:] = stats[1:, cv2.CC_STAT_AREA] >= smallest
+        binary = np.where(keep[labels], 0, 255).astype(np.uint8)
+        return cv2.copyMakeBorder(binary, 20, 20, 20, 20, cv2.BORDER_CONSTANT, value=255)
     gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if image.ndim == 3 else image
     scale = max(1.0, target_height / max(1, gray.shape[0]))
     if scale > 1.0:
@@ -187,7 +212,8 @@ def read_text(
     if whitelist:
         cmd += ["-c", f"tessedit_char_whitelist={whitelist}"]
     try:
-        proc = subprocess.run(cmd, input=png.tobytes(), capture_output=True, timeout=30)
+        proc = subprocess.run(cmd, input=png.tobytes(), capture_output=True, timeout=30,
+                              env=ENVIRONMENT)
     except (OSError, subprocess.TimeoutExpired) as err:
         _report(f"could not run tesseract: {err}")
         return ""

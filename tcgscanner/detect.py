@@ -343,7 +343,9 @@ def find_cards(
     contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     total_area = small.shape[0] * small.shape[1]
     found: list[tuple[np.ndarray, tuple[float, float]]] = []
+    all_rects = []
     rejected_large = 0
+    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
     min_area = min_area_fraction * total_area
     for contour in contours:
         area = cv2.contourArea(contour)
@@ -356,16 +358,28 @@ def find_cards(
             rects = []
             if area / (rect[1][0] * rect[1][1] or 1) >= 0.8:
                 # Cards in a row without a visible gap (eroding cannot part them)
-                gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
                 rects = _split_row(rect, gray, mask, aspect, aspect_tolerance)
             if not rects:
                 rects = _split_blob(contour, mask.shape, aspect, aspect_tolerance, min_area)
             if not rects and area > 0.03 * total_area:
                 rejected_large += 1
-        for (cx, cy), size, angle in rects:
-            # Pixel centres: small (x + 0.5) / scale - 0.5 is the full-size x.
-            box = (cv2.boxPoints(((cx, cy), size, angle)) + 0.5) / scale - 0.5
-            found.append((order_corners(box), (cx / scale, cy / scale)))
+        all_rects += rects
+
+    # Two cards side by side with no gap have nearly a card's shape (126 x 88 mm
+    # for 88 x 63 mm cards): one about twice the size of the others is two.
+    if len(all_rects) >= 3:
+        usual = float(np.median([w * h for _, (w, h), _ in all_rects]))
+        split = []
+        for rect in all_rects:
+            pair = (_split_row(rect, gray, mask, aspect, aspect_tolerance)
+                    if rect[1][0] * rect[1][1] > 1.6 * usual else [])
+            split += pair if len(pair) == 2 else [rect]
+        all_rects = split
+
+    for (cx, cy), size, angle in all_rects:
+        # Pixel centres: small (x + 0.5) / scale - 0.5 is the full-size x.
+        box = (cv2.boxPoints(((cx, cy), size, angle)) + 0.5) / scale - 0.5
+        found.append((order_corners(box), (cx / scale, cy / scale)))
 
     if rejected_large:
         result.warnings.append(

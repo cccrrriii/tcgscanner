@@ -56,7 +56,7 @@ def card_from_strips(name: str, height: int) -> np.ndarray:
 def test_read_codes(name, height, codes):
     read = POKEMON.read_codes(card_from_strips(name, height))
     assert read and read[0] in codes
-    assert name_similarity(POKEMON._titles[read[0]], name) > 0.8
+    assert max(name_similarity(t, name) for t in POKEMON._titles[read[0]]) > 0.8
 
 
 SETS = [
@@ -102,7 +102,7 @@ def fake_tcgdex(monkeypatch, tmp_path):
 
 
 def test_lookup_by_abbreviation_and_title(fake_tcgdex):
-    POKEMON._titles["OBFD 094/197"] = "Puppance"
+    POKEMON._titles["OBFD 094/197"] = ["Puppance"]
     info = POKEMON.lookup("OBFD 094/197")
     assert info.name == "Puppance" and info.language == "de"
     assert info.code == "OBF 094/197" and info.english_name == "Baltoy"
@@ -112,9 +112,9 @@ def test_lookup_by_abbreviation_and_title(fake_tcgdex):
 
 def test_lookup_without_abbreviation_uses_the_title(fake_tcgdex):
     # Two sets have 197 cards: the name read from the card decides.
-    POKEMON._titles["94/197"] = "Pikachu"
+    POKEMON._titles["94/197"] = ["Pikachu"]
     assert POKEMON.lookup("94/197").name == "Pikachu"
-    POKEMON._titles["094/197"] = "Puppanse"
+    POKEMON._titles["094/197"] = ["Puppanse"]
     assert POKEMON.lookup("094/197").name == "Puppance"
 
 
@@ -124,7 +124,7 @@ def test_lookup_unknown(fake_tcgdex):
 
 
 def test_price_by_variant(fake_tcgdex):
-    POKEMON._titles["OBF 095/197"] = "Lepumentas"
+    POKEMON._titles["OBF 095/197"] = ["Lepumentas"]
     info = POKEMON.lookup("OBF 095/197")
     assert info.card_id == "sv03-095"
     assert POKEMON.price(info).value == pytest.approx(0.04)

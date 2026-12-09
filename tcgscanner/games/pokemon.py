@@ -31,12 +31,16 @@ LANGUAGES = ["en", "de", "fr", "it", "es"]
 SET_LIST_AGE = 7 * 24 * 3600  # new sets come out every few months
 
 # Regions (x0, y0, x1, y1, as fractions of the card) with the collector number:
-# bottom left since 2020, bottom right before.
-NUMBER_REGIONS = [(0.0, 0.915, 0.55, 0.985), (0.45, 0.915, 1.0, 0.985)]
+# bottom left since 2020, bottom right before, and higher up on the e-Reader
+# cards of 2002-2004, above their strip of dots.
+NUMBER_REGIONS = [(0.0, 0.915, 0.55, 0.985), (0.45, 0.915, 1.0, 0.985),
+                  (0.45, 0.84, 1.0, 0.93)]
 NUMBER_TEXT_HEIGHT = 0.015
 NUMBER_CARD_HEIGHT = 2000  # card height in pixels at 600 dpi
 # Region with the card's name, and the height of its letters.
-TITLE_REGION = (0.08, 0.015, 0.78, 0.095)
+TITLE_REGION = (0.08, 0.015, 0.95, 0.11)
+# Old Trainers (2003-2006) have the name right-aligned below the TRAINER band.
+TITLE_REGIONS = (TITLE_REGION, (0.45, 0.095, 0.96, 0.16))
 TITLE_TEXT_HEIGHT = 0.028
 
 NUMBER_WHITELIST = "0123456789/ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -44,6 +48,9 @@ NUMBER_RE = re.compile(
     r"(?<![A-Z0-9])([A-Z]{0,3}[0-9OIS]{1,3})\s*/\s*([A-Z]{0,3}[0-9OIS]{2,3})(?![0-9])")
 SET_RE = re.compile(r"^[A-Z]{2,4}$")
 CODE_RE = re.compile(r"^(?:([A-Z]{2,4}) )?([A-Z]{0,3}\d{1,3})/([A-Z]{0,3}\d{2,3})$")
+# Plain digits right after other text ("ID: I-45-# 45/100" on e-Reader cards
+# reads as "SH45/100"): tried when nothing else matches.
+PLAIN_NUMBER_RE = re.compile(r"([0-9]{1,3})/([0-9]{2,3})(?![0-9])")
 _DIGIT_FIX = str.maketrans({"O": "0", "I": "1", "S": "5"})
 
 # Offered in the rarity menu after the rarity known for the card.
@@ -77,6 +84,9 @@ def parse_number(text: str) -> tuple[str, str] | None:
         if not number[len(prefix):] or int(number[len(prefix):]) == 0:
             continue
         return number, total
+    for match in PLAIN_NUMBER_RE.finditer(text.replace(" ", "")):
+        if int(match.group(1)) > 0:
+            return match.group(1), match.group(2)
     return None
 
 
@@ -110,13 +120,46 @@ LANGUAGE_MARKERS = {"D": "de", "DE": "de", "F": "fr", "FR": "fr", "I": "it", "IT
                     "EN": "en", "ES": "es", "SP": "es"}
 
 
-def _preferred_languages(marker: str = "") -> list[str]:
+# Words common on cards of each language (as English OCR reads them: no
+# accents or umlauts), to tell the language of a card from its text.
+LANGUAGE_WORDS = {
+    "en": {"the", "your", "of", "and", "this", "damage", "card", "each", "opponent",
+           "opponents", "active", "attack", "to", "from", "weakness", "retreat", "cost",
+           "pokemon", "if", "it", "flip", "coin", "heads", "tails", "put", "discard"},
+    "de": {"der", "die", "das", "und", "deine", "deinem", "deinen", "deines", "dein", "karte",
+           "schaden", "gegner", "gegners", "aktive", "aktiven", "auf", "ein", "eine", "von",
+           "wenn", "schwache", "resistenz", "ruckzugskosten", "zu", "mit", "dieser", "diese",
+           "wirf", "munze", "kopf", "zahl", "lege", "ist", "nicht", "jede", "jeden"},
+    "fr": {"le", "la", "les", "des", "du", "votre", "vos", "carte", "degats", "adversaire",
+           "faiblesse", "cout", "retraite", "ce", "cette", "sur", "et", "lancez", "piece",
+           "face", "pile", "chaque", "est", "pas", "au", "aux"},
+    "it": {"il", "di", "del", "della", "tuo", "tua", "tuoi", "carta", "danni", "avversario",
+           "debolezza", "resistenza", "costo", "ritirata", "questa", "questo", "lancia",
+           "moneta", "testa", "croce", "ogni", "che", "per", "non", "nel", "alla"},
+    "es": {"el", "los", "las", "del", "tu", "tus", "carta", "dano", "rival", "debilidad",
+           "resistencia", "coste", "retirada", "esta", "este", "lanza", "moneda", "cara",
+           "cruz", "cada", "que", "por", "con", "una", "un"},
+}
+TEXT_REGION = (0.04, 0.5, 0.96, 0.97)  # attacks, rules and the stats line
+
+
+def language_of(text: str) -> str:
+    """The language whose common words the text has most of ("" if unclear)."""
+    words = re.findall(r"[a-z]+", text.lower())
+    counts = {language: sum(word in common for word in words)
+              for language, common in LANGUAGE_WORDS.items()}
+    ranked = sorted(counts.items(), key=lambda item: -item[1])
+    (best, most), (_, second) = ranked[0], ranked[1]
+    return best if most >= 3 and most >= 2 * second else ""
+
+
+def _preferred_languages(marker: str = "", read: str = "") -> list[str]:
     """The printed language first, then the user's own: the most likely ones."""
     try:
         own = (locale.getlocale()[0] or "")[:2]
     except ValueError:
         own = ""
-    printed = LANGUAGE_MARKERS.get(marker, "")
+    printed = LANGUAGE_MARKERS.get(marker, "") or read
     return sorted(LANGUAGES, key=lambda lang: (lang != printed, lang != own, lang != "en"))
 
 
@@ -130,9 +173,10 @@ class Pokemon(CardGame):
     variants = ["Normal", "Holo", "Reverse Holo"]
 
     def __init__(self):
-        # Card name read by read_codes, by code: lookup uses it to pick the
-        # set and language.
-        self._titles: dict[str, str] = {}
+        # Card name and the language of its text, read by read_codes, by
+        # code: lookup uses them to pick the set and language.
+        self._titles: dict[str, list[str]] = {}  # every reading of the name
+        self._languages: dict[str, str] = {}
 
     # Reading the card ---------------------------------------------------
 
@@ -151,10 +195,14 @@ class Pokemon(CardGame):
                                     interpolation=cv2.INTER_CUBIC)
             for text in ("dark", "light"):
                 for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
-                    line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
-                    for image in (line, cv2.medianBlur(line, 3)):
+                    # Wider than found: a thin first digit may have been left out.
+                    side = int(text_height)
+                    line = region[max(0, ly0 - pad):ly1 + pad,
+                                  max(0, lx0 - side):lx1 + side]
+                    for image, mode in ((line, text), (cv2.medianBlur(line, 3), text),
+                                        (line, "ink")):
                         parts = parse_number(ocr.read_text(
-                            image, psm=7, whitelist=NUMBER_WHITELIST, text=text,
+                            image, psm=7, whitelist=NUMBER_WHITELIST, text=mode,
                             target_height=110))
                         if parts:
                             abbreviation = self._read_set(region, (lx0, ly0, lx1, ly1))
@@ -166,11 +214,21 @@ class Pokemon(CardGame):
                 break
         codes = [code for code, _ in votes.most_common()]
         if codes:
-            title = self._read_title(card)
+            titles = self._read_titles(card)
+            language = self._read_language(card)
+            if not language and any("ENERGY" in t.upper() for t in titles):  # "ENERGIE" elsewhere
+                language = "en"
             for code in codes:
-                self._titles[code] = title
-            logger.debug("Pokémon: read %s, name %r", codes, title)
+                self._titles[code] = titles
+                self._languages[code] = language
+            logger.debug("Pokémon: read %s, name %r, language %r", codes, titles, language)
         return codes
+
+    def _read_language(self, card: np.ndarray) -> str:
+        h, w = card.shape[:2]
+        x0, y0, x1, y1 = TEXT_REGION
+        region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+        return language_of(ocr.read_text(region, psm=6, text="dark", target_height=0))
 
     def _read_set(self, region: np.ndarray, line: tuple[int, int, int, int]) -> str:
         """Read the set abbreviation from the dark box left of the number."""
@@ -195,21 +253,28 @@ class Pokemon(CardGame):
                     return text
         return ""
 
-    def _read_title(self, card: np.ndarray) -> str:
+    def _read_titles(self, card: np.ndarray) -> list[str]:
+        """Every line read where the name is: which is the name shows when
+        they are compared with the card names of the set."""
         h, w = card.shape[:2]
-        x0, y0, x1, y1 = TITLE_REGION
-        region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
         text_height = TITLE_TEXT_HEIGHT * h
         pad = max(2, int(text_height * 0.2))
-        best = ""
-        for text in ("dark", "light"):
-            for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
-                line = region[max(0, ly0 - pad):ly1 + pad, max(0, lx0 - pad):lx1 + pad]
-                read = ocr.read_text(line, psm=7, text="any", target_height=100)
-                read = re.sub(r"[^\w\s'.:-]", "", read).strip()
-                if len(normalize_name(read)) > len(normalize_name(best)):
-                    best = read
-        return best
+        readings: list[str] = []
+        for x0, y0, x1, y1 in TITLE_REGIONS:
+            region = card[int(y0 * h):int(y1 * h), int(x0 * w):int(x1 * w)]
+            for text in ("dark", "light"):
+                for lx0, ly0, lx1, ly1 in ocr.find_text_lines(region, text_height, text):
+                    line = region[max(0, ly0 - pad):ly1 + pad,
+                                  max(0, lx0 - pad):lx1 + pad]
+                    read = ocr.read_text(line, psm=7, text="any", target_height=100)
+                    read = re.sub(r"[^\w\s'.:-]", "", read).strip()
+                    if normalize_name(read) and read not in readings:
+                        readings.append(read)
+            # The second region is only for cards whose first gave nothing
+            # but the TRAINER band.
+            if any(normalize_name(r) and "TRAIN" not in r.upper() for r in readings):
+                break
+        return readings
 
     # Looking it up ------------------------------------------------------
 
@@ -218,27 +283,40 @@ class Pokemon(CardGame):
         if not parts:
             return None
         abbreviation, number, total = parts
-        title = self._titles.get(code, "")
+        titles = self._titles.get(code, [])
+        read_language = self._languages.get(code, "")
         sets = self._candidate_sets(abbreviation, total)
+        # A number beyond the set's size is likely a misread first digit
+        # ("116/25" for "16/25"): try without it too.
+        numbers = [number]
+        if number.isdigit() and total.isdigit() and len(number) > 1 \
+                and int(number) > int(total):
+            numbers.append(number[1:])
         best: tuple[float, str, dict, dict] | None = None  # score, language, set, card
         # Abbreviations since 2023 have three letters; anything after them is
-        # the language.
-        for language in _preferred_languages(abbreviation[3:]):
+        # the language. Else the language of the card's text, if it was read.
+        for language in _preferred_languages(abbreviation[3:], read_language):
             for set_brief in sets:
                 detail = self._set(set_brief["id"], language)
-                card = next((c for c in detail.get("cards", [])
-                             if _same_number(c.get("localId", ""), number)), None)
+                card = next((c for c in detail.get("cards", []) for n in numbers
+                             if _same_number(c.get("localId", ""), n)), None)
                 if not card:
                     continue
-                score = name_similarity(title, card.get("name", "")) if title else 0.0
-                if best is None or score > best[0]:
+                score = max((name_similarity(t, card.get("name", "")) for t in titles),
+                            default=0.0)
+                if language == read_language:
+                    score += 0.25  # the same name in several languages: this one
+                # Another language only for a clearly better name: a name
+                # misread matches them all a little.
+                margin = 0.1 if best and language != best[1] else 0.0
+                if best is None or score > best[0] + margin:
                     best = (score, language, detail, card)
             if best and best[0] >= 0.8:
                 break
         if not best:
             return None
         score, language, detail, card = best
-        logger.debug("TCGdex: %s (%r) -> %s %s (%.2f)", code, title, language,
+        logger.debug("TCGdex: %s (%r) -> %s %s (%.2f)", code, titles, language,
                      card.get("id"), score)
         english = self._card(card["id"], "en")
         rarity = english.get("rarity", "") if english.get("rarity") != "None" else ""
@@ -262,7 +340,7 @@ class Pokemon(CardGame):
         separately ("holo"); they apply to holo and reverse holo cards."""
         card_id = info.card_id
         if not card_id:  # e.g. a row typed into the workbook: find the card first
-            self._titles.setdefault(info.code, info.name)
+            self._titles.setdefault(info.code, [info.name])
             found = self.lookup(info.code)
             card_id = found.card_id if found else ""
         if not card_id:
