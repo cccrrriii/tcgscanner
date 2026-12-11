@@ -6,6 +6,14 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+  # A release made in the web interface: its new tag may also start a run as a
+  # tag push, which the concurrency group below then replaces.
+  release:
+    types: [published]
+
+concurrency:
+  group: ${{ startsWith(github.ref, 'refs/tags/') && format('release-{0}', github.ref) || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   tests:
@@ -101,5 +109,19 @@ jobs:
             files+=("$bundle" "$bundle.sha256")
           done
           python3 tools/release.py notes "$version" > notes.md
-          gh release create "$GITHUB_REF_NAME" "${files[@]}" \
-            --title "TCG Scanner $version" --notes-file notes.md --verify-tag
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            # Made in the web interface: add the bundles, and fill in the title
+            # and notes unless they were written there.
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+            title=$(gh release view "$GITHUB_REF_NAME" --json name --jq .name)
+            body=$(gh release view "$GITHUB_REF_NAME" --json body --jq .body)
+            if [ -z "$title" ] || [ "$title" = "$GITHUB_REF_NAME" ]; then
+              gh release edit "$GITHUB_REF_NAME" --title "TCG Scanner $version"
+            fi
+            if [ -z "${body//[[:space:]]/}" ]; then
+              gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" \
+              --title "TCG Scanner $version" --notes-file notes.md --verify-tag
+          fi

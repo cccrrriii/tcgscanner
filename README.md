@@ -225,9 +225,12 @@ Tests: `python3 -m pytest`
 1. Set the new version in `tcgscanner/__init__.py` and `meson.build`, and add a
    `<release>` with notes at the top of `data/io.github.cccrrriii.tcgscanner.metainfo.xml`.
 2. Merge to `main`, then tag and push: `git tag v1.2.3 && git push origin v1.2.3`.
+   Or on GitHub: Releases → Draft a new release, create the tag `v1.2.3` on `main` and
+   publish; title and notes can be left empty.
 3. GitHub Actions checks that the versions match the tag, builds and tests the Flatpak
    and publishes a release with the bundle, its SHA-256 checksum and the notes from the
-   metainfo file.
+   metainfo file. For a release made on GitHub the bundles are added to it after the
+   build (about 20 minutes), and an empty title and notes are filled in.
 
 ## Tips for good scans
 
