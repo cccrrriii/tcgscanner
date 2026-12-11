@@ -1,6 +1,6 @@
 project(
   'tcgscanner',
-  version: '0.7.0',
+  version: '0.8.0',
   license: 'GPL-3.0-or-later',
   meson_version: '>= 1.0.0',
 )

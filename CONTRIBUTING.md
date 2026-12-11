@@ -68,9 +68,9 @@ Changes are collected on `main` and released together, not one release per chang
   `tcgscanner-x86_64`): use it to test changes before a release.
 - A release is made when enough has come together. Then one pull request sets the version
   and writes the release notes in the metainfo file from the commits since the last tag
-  (`git log --oneline v0.7.0..main`), and the tag is pushed after merging (see
+  (`git log --oneline v0.8.0..main`), and the tag is pushed after merging (see
   [Making a release](README.md#making-a-release)).
-- Only a serious bug (crash, wrong files saved) gets a quick bugfix release (e.g. 0.7.1).
+- Only a serious bug (crash, wrong files saved) gets a quick bugfix release (e.g. 0.8.1).
 
 ### AI-assisted contributions
 
