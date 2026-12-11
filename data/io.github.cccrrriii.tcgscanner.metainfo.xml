@@ -79,6 +79,24 @@
   </categories>
 
   <releases>
+    <release version="0.8.0" date="2026-12-11">
+      <description>
+        <p>Your collection as a binder, a Sell tab for Cardmarket and prices while you scan.</p>
+        <ul>
+          <li>Collection: an Excel workbook per game with quantities, prices, your own prices and your own columns, and a folder per game for the saved cards</li>
+          <li>Cards tab: the collection as a binder with foil shine, missing cards in grey and a star for complete sets</li>
+          <li>Cards tab: Added Today, zoom into a card, recognise cards again, and export a trade list to compare with someone else's</li>
+          <li>Sell tab: choose cards for Cardmarket with condition, copies and price, and export them as JPEG and CSV</li>
+          <li>Scan the backs of cards: they are paired with their fronts and saved with them</li>
+          <li>A condition suggestion from the scan of the front and back (corners, edges, spots, centring)</li>
+          <li>Scan tab: the scan shows as it comes in with the cards found on it, the price of each card and the total, and a mark on cards worth more than a value you choose</li>
+          <li>Scan tab: the Scan button beside Clear, the rest of the settings in Preferences, including turning off prices and an offline mode</li>
+          <li>Saved PNGs carry the card's details, and cards can be saved as JPEG too</li>
+          <li>Yu-Gi-Oh!: better reading of Link codes, Special Edition numbers and old or worn cards, and recognition by the card name when the code cannot be read</li>
+          <li>Cards lying edge to edge are parted, and a warning shows for cards cut off at the edge of the scan</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.7.0" date="2026-12-05">
       <description>
         <p>Pokémon support.</p>
